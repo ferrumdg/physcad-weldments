@@ -7,32 +7,36 @@ const val = (id) => Number($(id).value);
 // PhysCAD makes a panel's frame as tall as its content and its side column doesn't scroll, so the
 // panel sizes itself: it lets itself grow to its content, sees how much of that the window really
 // shows, and keeps to that (scrolling inside). Measured again whenever its content or the window changes.
-let cap = 520, roomTimer = 0, lastOuter = 0, room = 0; // room: how much of the frame shows, when it is cut off (0: all of it shows)
+let cap = 520, roomTimer = 0, lastOuter = 0, room = 0, limit = 4000; // room: how much of the frame shows, when it is cut off (0: all of it shows); limit: the height kept to now
 const outerH = () => { const h = window.outerHeight || (window.screen && window.screen.availHeight) || 900; return h > 200 ? h : 900; };
-const setMax = (v) => document.documentElement.style.setProperty("--maxh", `${Math.max(160, Math.floor(v))}px`);
+const setMax = (v) => { limit = Math.max(160, Math.floor(v)); document.documentElement.style.setProperty("--maxh", `${limit}px`); };
 const topOf = () => { const s = $("scroll"); return s ? s.offsetTop : 0; };
+// Lets the panel grow once, to find out how much room there is. Only ever called for something that
+// happened (a section opened or closed, the window changed), never for the panel's own change of
+// height: growing again every time everything fits made the panel jump up and down on a small screen.
 function remeasure() {
   cap = Math.round(outerH() * 0.6);
-  // cut off: keep to what shows. All showing: as tall as the content wants (if that is too tall, the watcher below says so)
-  setMax(room ? room - topOf() - 34 : 4000);
+  setMax(4000);
   clearTimeout(roomTimer);
   roomTimer = setTimeout(() => { if (!room && $("scroll").clientHeight > outerH() - 120) setMax(cap); }, 700); // the watcher saw nothing: a safe size
 }
 function watchRoom() {
   if (!window.IntersectionObserver) { setMax(cap); return; }
-  // The frame never gets shorter, so it is watched whole: the part of it that shows is the room there
-  // is, and that is noticed whenever it changes (the window, or another panel above growing or going).
+  // The frame is watched whole: the part of it that shows is the room there is. When it is cut off
+  // the panel is made shorter, to fit. When all of it shows it is left as it is (not made taller
+  // again: that is what remeasure is for).
   new IntersectionObserver((es) => {
     const e = es[es.length - 1], r = e.intersectionRect;
     room = e.intersectionRatio > 0.995 || !(r.height > 60) ? 0 : r.height;
+    if (!room) return;
     clearTimeout(roomTimer);
-    setMax(room ? room - topOf() - 34 : 4000);
+    const v = room - topOf() - 34;
+    if (v < limit - 2) setMax(v);
   }, { threshold: Array.from({ length: 401 }, (_, i) => i / 400) }).observe(document.documentElement);
   for (const d of document.querySelectorAll("details.sec")) d.addEventListener("toggle", () => {
     if (d.open && $("oneOpen").checked) for (const o of document.querySelectorAll("details.sec")) if (o !== d) o.open = false; // opening one closes the rest
     remeasure();
   });
-  window.addEventListener("resize", remeasure);
   setInterval(() => { const h = outerH(); if (h !== lastOuter) { lastOuter = h; remeasure(); } }, 1000);
 }
 // The drop-down lists open in the system's own colours: give their rows the theme's.
