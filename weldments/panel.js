@@ -95,6 +95,22 @@ function watchRoom() {
   });
   setInterval(() => { const h = outerH(); if (h !== lastOuter) { lastOuter = h; remeasure(); } }, 1000);
 }
+// What a closed section is set to, next to its title.
+function summaries() {
+  const c = entry(); if (!c) return;
+  const o = settings(), sz = (v) => (inch ? r3(v / IN) : r3(v, 2));
+  $("sum-profile").textContent = `${c.name} ${c.fields.map((f) => sz(o[f])).join(" x ")}, ${o.material}`;
+  $("sum-joints").textContent = `${o.joint}, saw ${o.maxMitre}°${o.gap ? `, gap ${sz(o.gap)}` : ""}${o.fit ? ", notched" : ""}`;
+  $("sum-placement").textContent = `${o.rotation ? `turned ${o.rotation}°, ` : ""}${["left", "centre", "right"][o.alignX + 1]} / ${["bottom", "centre", "top"][o.alignY + 1]}`;
+  $("sum-frames").textContent = frames.length ? String(frames.length) : "none";
+}
+const fold = (ids, open) => { for (const id of ids) $(`sec-${id}`).open = open; };
+
+async function refreshPicked() {
+  try { const r = await run("picked"); $("picked").textContent = r.members ? `${r.members} member${r.members === 1 ? "" : "s"} picked (for end caps).` : r.lines ? `${r.lines} line${r.lines === 1 ? "" : "s"} picked.` : "Pick sketch lines, a sketch or straight body edges."; }
+  catch (e) { /* nothing picked */ }
+}
+
 // The drop-down lists open in the system's own colours: give their rows the theme's (dark rows for
 // light text, light rows for dark text).
 function listColours() {
