@@ -33,8 +33,8 @@ corner braces, repeats and mirrors, and a reference plane through three points.
 
 ## Install
 
-1. Download `weldments.physcadplugin` and `wireframe.physcadplugin` from the Releases page
-   (or run `./package.sh` in a clone to make them).
+1. Download `weldments.physcadplugin` and `wireframe.physcadplugin` from the [dist](dist) folder
+   (`./package.sh` makes them again from the source folders).
 2. In PhysCAD, open the plugin manager and install each file.
 
 ## Working on the code

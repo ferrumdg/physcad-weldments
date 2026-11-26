@@ -3,9 +3,10 @@
 !/weldments/
 !/wireframe/
 !/docs/
+!/dist/
 !/README.md
 !/LICENSE
 !/CONTRIBUTING.md
 !/package.sh
 !/.gitignore
-*.physcadplugin
+/*.physcadplugin
