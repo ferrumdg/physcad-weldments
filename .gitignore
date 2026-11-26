@@ -1,0 +1,11 @@
+# Only the two plugins, the docs and the project files are published.
+/*
+!/weldments/
+!/wireframe/
+!/docs/
+!/README.md
+!/LICENSE
+!/CONTRIBUTING.md
+!/package.sh
+!/.gitignore
+*.physcadplugin

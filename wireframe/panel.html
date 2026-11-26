@@ -1,0 +1,116 @@
+<!doctype html>
+<html>
+<head><style>
+  .hint { margin: 2px 12px 6px; }
+  select option { background-color: var(--optbg, #23262b); color: var(--opttext, #e6e7ea); }
+  .chk { display: flex; align-items: center; gap: 6px; padding: 3px 12px; }
+  .chk input { width: auto; height: auto; }
+  #status { margin: 6px 12px; white-space: pre-wrap; }
+  #status.err { color: var(--error); }
+  .actions { flex-wrap: wrap; }
+  #foldbar { margin: 0 12px 4px; padding: 2px 0; color: var(--text-dim); cursor: pointer; user-select: none; }
+  #foldbar:hover { color: var(--text); }
+  body.folded #scroll { display: none; }
+  #scroll { overflow-y: auto; overflow-x: hidden; max-height: var(--maxh, 520px); }
+  details.sec > summary { list-style: none; cursor: pointer; font-weight: 600; margin: 8px 12px 4px; display: flex; gap: 6px; align-items: baseline; user-select: none; }
+  details.sec > summary::-webkit-details-marker { display: none; }
+  details.sec > summary::before { content: "▸"; color: var(--text-dim); width: 10px; flex: none; }
+  details.sec[open] > summary::before { content: "▾"; }
+  details.sec > summary .sum { font-weight: 400; color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  details.sec[open] > summary .sum { display: none; }
+  details.sec { border-top: 1px solid var(--divider); }
+  .frame { margin: 4px 12px; padding: 5px 0 6px; border-bottom: 1px solid var(--divider); }
+  .frame b { font-weight: 600; }
+  .frame .btns { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+  .frame .btns button { flex: 0 0 auto; height: 22px; padding: 0 8px; }
+  .xyz { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
+  .mono { font-family: var(--mono, monospace); font-size: 11px; }
+</style></head>
+<body>
+<div id="foldbar" title="Click to fold this panel down to this line, or to open it again"></div>
+<div id="scroll">
+  <p class="hint note" id="picked">Nothing picked.</p>
+  <p id="status" class="note"></p>
+
+  <details class="sec" id="sec-shape" open><summary>Frame from sizes <span class="sum" id="sum-shape"></span></summary>
+  <pc-row label="Shape"><select id="stype"></select></pc-row>
+  <div id="sfields"></div>
+  <p class="hint note">Stands on Z = 0 with a corner on the origin. The lines are the middle (or one side) of the members to come.</p>
+  <div class="actions"><button class="primary" id="shapeGo">Make frame</button></div>
+  </details>
+
+  <details class="sec" id="sec-raise"><summary>Raise from an outline</summary>
+  <p class="hint note">Pick a sketch (or lines of it): every corner gets an upright.</p>
+  <pc-row label="Height"><pc-number id="rh" kind="length" value="-700" title="Minus goes down (the other way from the sketch's plus side)"></pc-number></pc-row>
+  <label class="chk"><input type="checkbox" id="routline" checked> The outline again at the far end</label>
+  <div class="actions"><button class="primary" id="raiseGo">Raise</button></div>
+  </details>
+
+  <details class="sec" id="sec-join"><summary>Join two picks</summary>
+  <p class="hint note">Pick two lines, straight edges or body corners; a line is drawn between them.</p>
+  <pc-row label="On the first">
+    <select id="jfrom"><option value="mid">Middle</option><option value="start">Start</option><option value="end">End</option><option value="fromStart">From start</option><option value="fromEnd">From end</option></select>
+  </pc-row>
+  <pc-row label="Distance" id="row-jfd"><pc-number id="jfd" kind="length" value="300" min="0"></pc-number></pc-row>
+  <pc-row label="On the second">
+    <select id="jto"><option value="mid">Middle</option><option value="start">Start</option><option value="end">End</option><option value="fromStart">From start</option><option value="fromEnd">From end</option></select>
+  </pc-row>
+  <pc-row label="Distance" id="row-jtd"><pc-number id="jtd" kind="length" value="300" min="0"></pc-number></pc-row>
+  <p class="hint note mono" id="jprev"></p>
+  <div class="actions"><button class="primary" id="joinGo">Join</button></div>
+  </details>
+
+  <details class="sec" id="sec-brace"><summary>Brace corners</summary>
+  <pc-row label="Leg"><pc-number id="bleg" kind="length" value="150" min="1" title="How far from the corner the brace starts, along each line"></pc-number></pc-row>
+  <div class="actions"><button id="braceAll" title="Pick a frame's lines: every corner between an upright and a rail gets a brace">Every corner of the picked lines</button><button class="primary" id="braceGo" title="Pick the two lines that make the corner">Brace this corner</button></div>
+  </details>
+
+  <details class="sec" id="sec-copy"><summary>In between, repeat, mirror</summary>
+  <p class="hint note">Pick two lines for lines in between; pick any lines to repeat or mirror them.</p>
+  <pc-row label="In between"><pc-number id="dcount" kind="number" value="3" min="1" step="1"></pc-number></pc-row>
+  <div class="actions"><button class="primary" id="divideGo">Lines in between</button></div>
+  <pc-row label="Step X Y Z"><div class="xyz"><input type="number" id="rx" value="0"><input type="number" id="ry" value="0"><input type="number" id="rz" value="300"></div></pc-row>
+  <pc-row label="Copies"><pc-number id="rcount" kind="number" value="1" min="1" step="1"></pc-number></pc-row>
+  <div class="actions"><button class="primary" id="repeatGo">Repeat</button></div>
+  <pc-row label="Mirror across">
+    <select id="mplane"><option value="YZ">Side (YZ), at X</option><option value="XZ">Front (XZ), at Y</option><option value="XY">Flat (XY), at Z</option></select>
+  </pc-row>
+  <pc-row label="At"><pc-number id="mat" kind="length" value="0"></pc-number></pc-row>
+  <div class="actions"><button class="primary" id="mirrorGo">Mirror</button></div>
+  </details>
+
+  <details class="sec" id="sec-line"><summary>Line by numbers</summary>
+  <pc-row label="From X Y Z"><div class="xyz"><input type="number" id="ax" value="0"><input type="number" id="ay" value="0"><input type="number" id="az" value="0"></div></pc-row>
+  <pc-row label="To X Y Z"><div class="xyz"><input type="number" id="bx" value="0"><input type="number" id="by" value="0"><input type="number" id="bz" value="500"></div></pc-row>
+  <div class="actions"><button class="primary" id="lineGo">Add line</button></div>
+  </details>
+
+  <details class="sec" id="sec-sketch"><summary>Sketches and planes</summary>
+  <p class="hint note">An empty sketch on a plane moved along its axis, opened for drawing. No offset plane is needed.</p>
+  <pc-row label="Plane">
+    <select id="splane"><option value="XY">Flat (XY), at Z</option><option value="XZ">Front (XZ), at Y</option><option value="YZ">Side (YZ), at X</option></select>
+  </pc-row>
+  <pc-row label="At"><pc-number id="sat" kind="length" value="750"></pc-number></pc-row>
+  <div class="actions"><button class="primary" id="sketchGo">Start sketch</button></div>
+  <p class="hint note">A reference plane through three points: pick three body corners, or lines (their ends count).</p>
+  <label class="chk"><input type="checkbox" id="psketch"> Start a sketch on the new plane</label>
+  <div class="actions"><button class="primary" id="planeGo">Plane through 3 points</button></div>
+  </details>
+
+  <details class="sec" id="sec-check"><summary>Check and tidy</summary>
+  <p class="hint note">Looks at the picked lines, or at every wireframe when nothing is picked.</p>
+  <div class="actions"><button id="splitGo" title="Where a line's end lands in the middle of another line, cut that line there">Cut lines at joints</button><button class="primary" id="checkGo">Check the lines</button></div>
+  <p class="hint note" id="checkOut" style="white-space: pre-wrap"></p>
+  </details>
+
+  <details class="sec" id="sec-list" open><summary>Wireframes in this document <span class="sum" id="sum-list"></span></summary>
+  <div id="list"></div>
+  <div class="actions" id="allrow"><button id="rebuildAll" title="Make every wireframe that was made from other lines again, oldest first">Rebuild all</button><button id="pickAll" title="Pick the lines of every wireframe, and of the outlines they were raised from">Pick all lines</button></div>
+  <p class="hint note" id="listhint">New lines are picked as they are made: open Weldments and press Build frame.</p>
+  </details>
+  <label class="chk" style="border-top: 1px solid var(--divider); padding-top: 6px; margin-top: 4px;" title="Opening a section closes the others"><input type="checkbox" id="oneOpen" checked> Only one section open at a time</label>
+  <p class="hint note" id="about" style="border-top: 1px solid var(--divider); padding-top: 6px; margin-top: 6px; opacity: 0.8"></p>
+</div>
+<script src="panel.js"></script>
+</body>
+</html>

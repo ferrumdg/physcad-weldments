@@ -1,0 +1,195 @@
+<!doctype html>
+<html>
+<head><style>
+  .hint { margin: 2px 12px 6px; }
+  select option { background-color: var(--optbg, #23262b); color: var(--opttext, #e6e7ea); }
+  h3 { margin-top: 10px; }
+  .chk { display: flex; align-items: center; gap: 6px; padding: 3px 12px; }
+  .chk input { width: auto; height: auto; }
+  #status { margin: 6px 12px; white-space: pre-wrap; }
+  #status.err { color: var(--error); }
+  table { border-collapse: collapse; margin: 6px 12px; font-size: 11px; width: calc(100% - 24px); }
+  th, td { text-align: left; padding: 2px 4px; border-bottom: 1px solid var(--divider); }
+  td.n, th.n { text-align: right; }
+  .actions { flex-wrap: wrap; }
+  #foldbar { margin: 0 12px 4px; padding: 2px 0; color: var(--text-dim); cursor: pointer; user-select: none; }
+  #foldbar:hover { color: var(--text); }
+  body.folded #scroll { display: none; }
+  #scroll { overflow-y: auto; overflow-x: hidden; max-height: var(--maxh, 520px); }
+  details.sec > summary { list-style: none; cursor: pointer; font-weight: 600; margin: 8px 12px 4px; display: flex; gap: 6px; align-items: baseline; user-select: none; }
+  details.sec > summary::-webkit-details-marker { display: none; }
+  details.sec > summary::before { content: "▸"; color: var(--text-dim); width: 10px; flex: none; }
+  details.sec[open] > summary::before { content: "▾"; }
+  details.sec > summary .sum { font-weight: 400; color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  details.sec[open] > summary .sum { display: none; }
+  details.sec { border-top: 1px solid var(--divider); }
+  .frame { margin: 4px 12px; padding: 5px 0 6px; border-bottom: 1px solid var(--divider); }
+  .frame b { font-weight: 600; }
+  .frame .btns { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+  .frame .btns button { flex: 0 0 auto; height: 22px; padding: 0 8px; }
+</style></head>
+<body>
+<div id="foldbar" title="Click to fold this panel down to this line, or to open it again"></div>
+<div id="scroll">
+  <p class="hint note" id="picked">Pick sketch lines, a sketch or straight body edges.</p>
+
+  <details class="sec" id="sec-quick"><summary>Table from sizes</summary>
+  <p class="hint note">Makes the table's lines as sketches and builds the members on them with the settings below. Edit the sketches and press Rebuild to change it.</p>
+  <pc-row label="Width (X)"><pc-number id="qw" kind="length" value="1200" min="1"></pc-number></pc-row>
+  <pc-row label="Depth (Y)"><pc-number id="qd" kind="length" value="800" min="1"></pc-number></pc-row>
+  <pc-row label="Height"><pc-number id="qh" kind="length" value="750" min="1"></pc-number></pc-row>
+  <pc-row label="Lower rails"><select id="qrails"><option value="none">None</option><option value="short">Short sides</option><option value="long">Long sides</option><option value="all">All round</option></select></pc-row>
+  <pc-row label="Rail height"><pc-number id="qrail" kind="length" value="150" min="1"></pc-number></pc-row>
+  <div class="actions"><button class="primary" id="quickGo">Build table</button></div>
+  </details>
+  <details class="sec" id="sec-profile" open><summary>Profile <span class="sum" id="sum-profile"></span></summary>
+  <pc-row label="Type"><select id="type"></select></pc-row>
+  <pc-row label="Size"><select id="size"></select></pc-row>
+  <pc-row label="Height" id="row-h"><pc-number id="h" kind="length" value="50" min="1"></pc-number></pc-row>
+  <pc-row label="Width" id="row-w"><pc-number id="w" kind="length" value="50" min="1"></pc-number></pc-row>
+  <pc-row label="Diameter" id="row-d"><pc-number id="d" kind="length" value="48.3" min="1"></pc-number></pc-row>
+  <pc-row label="Wall" id="row-t"><pc-number id="t" kind="length" value="3" min="0.1"></pc-number></pc-row>
+  <pc-row label="Flange" id="row-f"><pc-number id="f" kind="length" value="8" min="0.1"></pc-number></pc-row>
+  <pc-row label="Material">
+    <pc-segmented id="material" value="steel"><button value="steel">Steel</button><button value="stainless">Stainless</button><button value="aluminium">Alu</button></pc-segmented>
+  </pc-row>
+  <label class="chk"><input type="checkbox" id="radii" checked> Rounded corners</label>
+  <label class="chk" title="Adds US stock to the Type list: tube, pipe, angle, flat and bar in inch sizes, W and S beams, C channels, inch T-slot"><input type="checkbox" id="showUS"> Show US (inch) profiles</label>
+
+  </details>
+  <details class="sec" id="sec-joints" open><summary>Joints <span class="sum" id="sum-joints"></span></summary>
+  <pc-row label="Corners">
+    <pc-segmented id="joint" value="mitre"><button value="mitre">Mitre</button><button value="butt">Butt</button></pc-segmented>
+  </pc-row>
+  <pc-row label="Uprights">
+    <select id="priority" title="Uprights butt under the frame, or run through with the frame butting on them, or are treated like any other member">
+      <option value="frame">Butt under frame</option>
+      <option value="legs">Run through</option>
+      <option value="equal">Like the others</option>
+    </select>
+  </pc-row>
+
+  <pc-row label="Saw max"><pc-number id="maxMitre" kind="angle" value="45" min="10" max="80" step="5" title="The steepest cut your saw makes, from square. Corners that need more are butted instead of mitred."></pc-number></pc-row>
+  <pc-row label="Weld gap"><pc-number id="gap" kind="length" value="0" min="0" max="10" step="0.5" title="A gap left at every joint, to be filled by the weld. The pieces are cut that much shorter."></pc-number></pc-row>
+  <label class="chk" title="Members that butt against a round tube are notched to fit round it"><input type="checkbox" id="fit"> Perfect fit: notch onto round tubes</label>
+  <pc-row label="Sloped free ends"><select id="footCut" title="How the free end of a sloped member (a stair stringer's foot, a splayed leg) is cut: level (flat to the floor), plumb (upright) or square to the bar"><option value="level">Level</option><option value="plumb">Plumb</option><option value="none">Square</option></select></pc-row>
+  <label class="chk" title="Lines that carry on from each other in a straight line become one bar; what else meets there butts against it"><input type="checkbox" id="joinLines" checked> Lines in a straight row are one member</label>
+  <p class="hint note">A corner gets one mitre at most, and only where both cuts are plain saw cuts; anything else is butted.</p>
+
+  </details>
+  <details class="sec" id="sec-placement" open><summary>Placement <span class="sum" id="sum-placement"></span></summary>
+  <pc-row label="Turn"><pc-number id="rotation" kind="angle" value="0" step="90"></pc-number></pc-row>
+  <pc-row label="Across">
+    <pc-segmented id="alignX" value="0"><button value="-1">Left</button><button value="0">Centre</button><button value="1">Right</button></pc-segmented>
+  </pc-row>
+  <pc-row label="Up/down">
+    <pc-segmented id="alignY" value="0"><button value="-1">Bottom</button><button value="0">Centre</button><button value="1">Top</button></pc-segmented>
+  </pc-row>
+  <p class="hint note">Round a frame's outline, Left is the outside: Left keeps the frame inside the lines, Right puts it outside them.</p>
+  <label class="chk"><input type="checkbox" id="component" checked> Put the members in a new component</label>
+  </details>
+
+  <div class="actions"><button class="primary" id="build">Build frame</button></div>
+  <p id="status" class="note"></p>
+
+  <details class="sec" id="sec-frames" open><summary>Weldments in this document <span class="sum" id="sum-frames"></span></summary>
+  <div id="frames"></div>
+  <div class="actions" id="allrow"><button id="rebuildAll" title="Build every weldment again from its lines, in the order they were made">Rebuild all</button></div>
+  <p class="hint note" id="frameshint">Rebuild a weldment after changing its sketch. Holes or cuts made in its members by hand are lost.</p>
+
+  </details>
+  <details class="sec" id="sec-caps"><summary>End caps <span class="sum" id="sum-caps"></span></summary>
+  <p class="hint note">Pick the members to cap (click a leg), or take all legs, then add a plate to their ends.</p>
+  <label class="chk" title="Every member standing up with a free lower end, in all weldments of this document. Nothing needs picking. Unusual frames may need the legs picked by hand"><input type="checkbox" id="capAll"> All legs (nothing to pick)</label>
+  <pc-row label="Plate">
+    <pc-segmented id="capMode" value="flush"><button value="flush">Flush</button><button value="extended">Extended</button></pc-segmented>
+  </pc-row>
+  <pc-row label="Thickness"><pc-number id="capT" kind="length" value="5" min="0.5"></pc-number></pc-row>
+  <div id="capExt">
+    <pc-row label="Width"><pc-number id="capW" kind="length" value="100" min="1" title="Across the section (its width)"></pc-number></pc-row>
+    <pc-row label="Length"><pc-number id="capH" kind="length" value="100" min="1" title="The other way (the section's height)"></pc-number></pc-row>
+    <pc-row label="Corner radius"><pc-number id="capR" kind="length" value="0" min="0"></pc-number></pc-row>
+    <label class="chk"><input type="checkbox" id="capFour"> Four holes at the corners</label>
+    <div id="capFourRows">
+      <pc-row label="Hole Ø"><pc-number id="capFourD" kind="length" value="9" min="0.5"></pc-number></pc-row>
+      <pc-row label="Spacing across"><pc-number id="capSX" kind="length" value="80" min="1" title="Hole centre to hole centre, across the plate's width"></pc-number></pc-row>
+      <pc-row label="Spacing along"><pc-number id="capSY" kind="length" value="80" min="1" title="Hole centre to hole centre, along the plate's length"></pc-number></pc-row>
+    </div>
+  </div>
+  <label class="chk"><input type="checkbox" id="capCentre"> One hole in the middle</label>
+  <div id="capCentreRows"><pc-row label="Hole Ø"><pc-number id="capCentreD" kind="length" value="12" min="0.5"></pc-number></pc-row></div>
+  <pc-row label="Ends">
+    <select id="capEnd"><option value="free">Free ends</option><option value="lower">Lower end</option><option value="upper">Upper end</option><option value="both">Both ends</option></select>
+  </pc-row>
+  <pc-row label="Overall height"><select id="capHeight" title="For caps, castors and feet. Keep as drawn: the member is shortened by their height. Extend: they are added on its end"><option value="keep">Keep as drawn</option><option value="extend">Extend</option></select></pc-row>
+  <pc-row label="Fit for"><select id="capFit" title="Sets the plate and its four holes to a castor's (typical sizes)"><option value="">(own sizes)</option></select></pc-row>
+  <div class="actions"><button class="primary" id="capAdd">Add end caps</button></div>
+  <pc-row label="Under the legs"><select id="footKind"></select></pc-row>
+  <label class="chk" title="Each leg without a plate first gets one that fits: a castor's own plate size and hole pattern, or for a foot a flush plate with a hole for its stud. Uses the thickness and corner radius above"><input type="checkbox" id="footPlate" checked> With matching mounting plates</label>
+  <div class="actions"><button id="footAdd" title="A stand-in model under the free end of every picked upright, under its end cap when it has one">Add castors or feet</button></div>
+  <p id="capStatus" class="note hint"></p>
+  <div id="caps"></div>
+  </details>
+  <details class="sec" id="sec-gusset"><summary>Gussets, brackets, holes</summary>
+  <p class="hint note">Gusset: click the two faces it should sit on, one on each member, and it goes in exactly that corner. (Or pick the two members and choose the side below.)</p>
+  <pc-row label="Leg"><pc-number id="gA" kind="length" value="80" min="1"></pc-number></pc-row>
+  <pc-row label="Thickness"><pc-number id="gT" kind="length" value="5" min="0.5"></pc-number></pc-row>
+  <pc-row label="Corner cut off"><pc-number id="gR" kind="length" value="10" min="0" title="Room for the weld in the inner corner"></pc-number></pc-row>
+  <pc-row label="Where"><select id="gSides" title="Where one of the two members carries on past the corner (a leg with a rail joined part way up): one gusset on the member's longer part, or one on each side"><option value="one">One side</option><option value="both">Both sides</option></select></pc-row>
+  <div class="actions"><button class="primary" id="gussetGo">Add gusset</button></div>
+  <p class="hint note">Stair brackets: a level piece of angle on the inside of each stringer at every step, to carry a wooden tread. A stair's two stringers are found by themselves; with several stairs, pick the two.</p>
+  <pc-row label="Step height"><pc-number id="bkRiser" kind="length" value="175" min="0" title="A bracket pair every this much down from the top; the lowest step takes what is left. Use the height the stair was drawn with. 0: use the number of steps"></pc-number></pc-row>
+  <pc-row label="Steps"><pc-number id="bkSteps" kind="number" value="5" min="2" step="1" title="Only used when the step height is 0: that many equal rises"></pc-number></pc-row>
+  <pc-row label="Bracket length"><pc-number id="bkLen" kind="length" value="250" min="5"></pc-number></pc-row>
+  <pc-row label="Angle" id="row-bk"><div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px"><input type="number" id="bkH" value="40" title="Leg up, against the stringer"><input type="number" id="bkW" value="40" title="Leg across, under the tread"><input type="number" id="bkT" value="4" title="Thickness"></div></pc-row>
+  <pc-row label="Tread thickness"><pc-number id="bkBoard" kind="length" value="40" min="0" title="The tread's top comes at the step's height"></pc-number></pc-row>
+  <div class="actions"><button class="primary" id="bracketGo">Add stair brackets</button></div>
+  <p class="hint note">Holes: pick the members to drill. They are drilled again when the weldment is rebuilt.</p>
+  <pc-row label="Hole Ø"><pc-number id="hD" kind="length" value="9" min="0.5"></pc-number></pc-row>
+  <pc-row label="First at"><pc-number id="hFirst" kind="length" value="50" min="0"></pc-number></pc-row>
+  <pc-row label="Spacing"><pc-number id="hSpacing" kind="length" value="100" min="1"></pc-number></pc-row>
+  <pc-row label="How many"><pc-number id="hCount" kind="number" value="0" min="0" step="1" title="0: as many as fit"></pc-number></pc-row>
+  <pc-row label="Measured from"><select id="hFrom" title="Where the row is measured from. Middle: the row is centred on the member"><option value="start">Start</option><option value="end">End</option><option value="middle">Middle</option></select></pc-row>
+  <pc-row label="Through">
+    <pc-segmented id="hAcross" value="W"><button value="W">The width</button><button value="H">The height</button></pc-segmented>
+  </pc-row>
+  <div class="actions"><button id="holeCross" title="Pick two members: one hole where their lines cross, square to both">One at a crossing</button><button class="primary" id="holeGo">Drill a row</button></div>
+  <p id="gStatus" class="note hint"></p>
+  </details>
+  <details class="sec" id="sec-fem"><summary>Analysis <span class="sum" id="sum-fem"></span></summary>
+  <p class="hint note">How far the frame bends and how hard each member works, under its loads. The feet (free ends pointing down) hold it.</p>
+  <pc-row label="Feet"><select id="femFeet" title="Fixed: bolted or welded down. Pinned: standing on the floor or on castors"><option value="fixed">Fixed</option><option value="pinned">Pinned</option></select></pc-row>
+  <label class="chk"><input type="checkbox" id="femSelf" checked> The frame's own weight</label>
+  <pc-row label="Load (kg)" id="row-load"><input type="number" id="femKg" value="100" min="0"></pc-row>
+  <pc-row label="Pushing"><select id="femDir"><option value="down">Down</option><option value="+x">Along +X</option><option value="-x">Along -X</option><option value="+y">Along +Y</option><option value="-y">Along -Y</option><option value="up">Up</option></select></pc-row>
+  <pc-row label="Placed"><select id="femHow" title="Spread: shared out along the picked members by their length. At their middles: shared equally between the picked members, each at its middle"><option value="spread">Spread along them</option><option value="middle">At their middles</option></select></pc-row>
+  <div class="actions"><button id="femAdd" title="Pick the members that carry it first">Add this load on the picked members</button></div>
+  <div id="femLoads"></div>
+  <pc-row label="Yield MPa" id="row-yield"><div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px"><input type="number" id="ySteel" value="235" title="Steel"><input type="number" id="yStainless" value="205" title="Stainless"><input type="number" id="yAlu" value="160" title="Aluminium"></div></pc-row>
+  <div class="actions"><button class="primary" id="femRun">Work it out</button></div>
+  <p id="femStatus" class="note hint" style="white-space: pre-wrap"></p>
+  <div id="femView" style="margin: 0 12px"></div>
+  <div id="femTable"></div>
+  </details>
+  <details class="sec" id="sec-list" open><summary>Cut list <span class="sum" id="sum-list"></span></summary>
+  <div class="actions">
+    <button id="list">Show</button><button id="csv">Save CSV…</button><button id="sheet">Save cut sheet…</button>
+  </div>
+  <div class="actions">
+    <select id="dsize" title="Sheet size"><option value="A4">A4</option><option value="A3">A3</option></select><button id="drawings" title="A drawing with several pieces per sheet">Cut sheet drawing</button><button id="partdrawings" title="A three-view drawing of every different piece">One per piece</button>
+  </div>
+  <label class="chk" title="The first cut sheet gets an isometric view of the whole weldment, every part with its number from the cut list"><input type="checkbox" id="iso" checked> Assembly view with part numbers</label>
+  <label class="chk" title="A weld symbol (fillet, all round) at up to twelve joints of the assembly view"><input type="checkbox" id="weldSym"> Weld symbols at the joints</label>
+  <pc-row label="Bar length"><pc-number id="stock" kind="length" value="6000" min="0" title="The stock length you buy; 0: no bar plan"></pc-number></pc-row>
+  <pc-row label="Saw cut"><pc-number id="kerf" kind="length" value="2" min="0" title="What the saw takes per cut"></pc-number></pc-row>
+  <pc-row label="Price per kg" id="row-price"><div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px"><input type="number" id="prSteel" value="0" title="Steel" step="0.1"><input type="number" id="prStainless" value="0" title="Stainless" step="0.1"><input type="number" id="prAlu" value="0" title="Aluminium" step="0.1"></div></pc-row>
+  <p class="hint note">Prices: steel, stainless, aluminium. 0 leaves the cost out.</p>
+  <div id="table"></div>
+  </details>
+  <label class="chk" style="border-top: 1px solid var(--divider); padding-top: 6px; margin-top: 4px;" title="Names, cut lists, sheets, drawings and plate DXFs are written in inches and pounds. The model is not changed; the length boxes follow the document's own units (File, Document Units). Weldments already built keep their names until they are rebuilt"><input type="checkbox" id="inch"> Inches and pounds (US units)</label>
+  <label class="chk" title="Opening a section closes the others"><input type="checkbox" id="oneOpen" checked> Only one section open at a time</label>
+  <p class="hint note" id="about" style="border-top: 1px solid var(--divider); padding-top: 6px; margin-top: 6px; opacity: 0.8"></p>
+</div>
+  <script src="panel.js"></script>
+</body>
+</html>

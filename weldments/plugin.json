@@ -1,0 +1,24 @@
+{
+  "id": "com.ferrum.weldments",
+  "name": "Weldments",
+  "version": "0.15.0",
+  "author": "Ferrum",
+  "description": "Builds a welded frame from sketch lines or body edges: members from standard profiles with mitred, butted or notched ends, end caps, gussets, holes, castors and feet, DXFs for cutting, a cut list with bars to buy, weld length and cost, a cut sheet and an assembly drawing.",
+  "apiVersion": 1,
+  "main": "main.js",
+  "icon": "icon.svg",
+  "permissions": [
+    "model.read",
+    "model.write",
+    "files",
+    "ui"
+  ],
+  "ui": [
+    {
+      "id": "panel",
+      "title": "Weldments",
+      "html": "panel.html",
+      "place": "right"
+    }
+  ]
+}
