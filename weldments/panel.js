@@ -434,6 +434,17 @@ $("femAdd").addEventListener("click", async () => {
   try { const r = await run("loadAdd", { kg: metric("femKg"), dir: $("femDir").value, how: $("femHow").value }); femStatus(`Added: ${r.added}.`); await refreshLoads(); } catch (e) { femStatus(e && e.message ? e.message : String(e), true); }
   b.disabled = false;
 });
+const femHowShown = () => { const pt = $("femHow").value === "point"; $("femPointHint").style.display = pt ? "" : "none"; $("femAdd").textContent = pt ? "Add this load at the picked point" : "Add this load on the picked members"; remeasure(); };
+$("femHow").addEventListener("change", femHowShown);
+const femArgs = () => ({ feet: $("femFeet").value, selfWeight: $("femSelf").checked, yields: { steel: metric("ySteel"), stainless: metric("yStainless"), aluminium: metric("yAlu") } });
+for (const [id, pdf] of [["femSheet", false], ["femPdf", true]]) $(id).addEventListener("click", async () => {
+  const b = $(id); b.disabled = true; femStatus("Making the report sheet…");
+  try {
+    const r = await run("analysisReport", { ...femArgs(), size: $("dsize").value, pdf });
+    femStatus([`Report sheet made: it is in the drawings${pdf && r.saved ? ", and saved as a PDF" : ""}.`, ...(r.failed || [])].join("\n"), (r.failed || []).length > 0);
+  } catch (e) { femStatus(e && e.message ? e.message : String(e), true); }
+  b.disabled = false;
+});
 $("femRun").addEventListener("click", async () => {
   const b = $("femRun"); b.disabled = true; femStatus("Working it out…");
   try {
@@ -460,7 +471,7 @@ async function initCaps() {
     const fs = (await physcad.storage.get("fem")) || {};
     if (fs.feet) $("femFeet").value = fs.feet; if (typeof fs.self === "boolean") $("femSelf").checked = fs.self;
     const fy = fs.y || {}; putMetric("ySteel", fy.steel || 235); putMetric("yStainless", fy.stainless || 205); putMetric("yAlu", fy.aluminium || 160);
-    putMetric("femKg", fs.kg > 0 ? fs.kg : 100); if (fs.dir) $("femDir").value = fs.dir; if (fs.how) $("femHow").value = fs.how;
+    putMetric("femKg", fs.kg > 0 ? fs.kg : 100); if (fs.dir) $("femDir").value = fs.dir; if (fs.how) $("femHow").value = fs.how; femHowShown();
     await refreshLoads();
   } catch (e) { /* defaults */ }
   try {

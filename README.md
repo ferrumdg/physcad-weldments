@@ -37,7 +37,9 @@ Builds frame members along those lines, or along any sketch lines or straight bo
 
 - **Paperwork**: cut list with weights, bars to buy, weld length and cost (CSV), a printable cut
   sheet, PhysCAD drawings with an assembly view and part numbers, and sheets for the plates.
-- **Frame analysis**: a static beam check (deflection, stress, safety factor, buckling).
+- **Frame analysis**: a static beam check (deflection, stress, safety factor, buckling). Loads
+  spread along members, at their middles or at a picked point; a report sheet (views, how it
+  bends, loads, results, a table per member) as a drawing or PDF.
 - **Units**: everything is written in mm and kg, or in inches and pounds with one switch.
 
 ![A sheet of plates and parts](docs/plates-sheet.png)

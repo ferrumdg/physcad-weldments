@@ -2784,7 +2784,60 @@ function solveFrame(nodes, els, fixed, F) {
 // ---- loads: kept per document, on members by their lines (so they survive a rebuild)
 const loadsOf = async () => ((await physcad.storage.get("loads")) || []).filter((l) => l && l.keys);
 const DIRS = { down: [0, 0, -1], up: [0, 0, 1], "+x": [1, 0, 0], "-x": [-1, 0, 0], "+y": [0, 1, 0], "-y": [0, -1, 0] };
+// Where a point load goes: the picked spots (a sketch point: exactly there; a face of a member:
+// its middle; an edge: its middle; or point: [x, y, z] given), each brought onto the centre line of
+// the member it is on (the picked body's, else the nearest member's).
+async function loadPoints(p) {
+  const doc = await cmd("document.get"), recs = [];
+  for (const f of await liveFrames(doc)) for (const r of f.members) if (r.s) recs.push(r);
+  if (!recs.length) throw new Error("No members here: build a frame first");
+  const spots = [];
+  if (p.point) spots.push({ P: p.point.map(Number), body: (p.bodies || [])[0] || null });
+  else {
+    const sel = ((await cmd("selection.get")) || {}).selection || [], bodies = new Map(), sketches = new Map();
+    const body = async (id) => { if (!bodies.has(id)) bodies.set(id, await cmd("inspect.body", { body: id })); return bodies.get(id); };
+    for (const it of sel) {
+      if (!it) continue;
+      try {
+        const given = [it.point, it.at, it.position].find((q) => Array.isArray(q) && q.length === 3);
+        if (given) spots.push({ P: given, body: it.body || null });
+        else if (it.sketch && (it.entity || (it.type === "entity" && it.id))) {
+          const id = it.entity || it.id;
+          if (!sketches.has(it.sketch)) sketches.set(it.sketch, await cmd("sketch.get", { sketch: it.sketch, kinds: ["point"] }));
+          const sk = sketches.get(it.sketch), e = (sk.entities || []).find((q) => q.id === id && q.kind === "point"), q = e && (e.p || e.at || e.a || e.c);
+          if (q) { const f = sk.frame, yd = cross(f.normal, f.xDir); spots.push({ P: lin(f.origin, f.xDir, q[0], yd, q[1]), body: null }); }
+        } else if (it.body && it.face) { const fc = ((await body(it.body)).faces || []).find((q) => q.name === it.face); if (fc && fc.centroid) spots.push({ P: fc.centroid, body: it.body }); }
+        else if (it.body && it.edge) { const e = ((await body(it.body)).edges || []).find((q) => q.key === it.edge); if (e && (e.midpoint || e.endpoints)) spots.push({ P: e.midpoint || mul(add(e.endpoints[0], e.endpoints[1]), 0.5), body: it.body }); }
+      } catch (x) { /* that pick is left out */ }
+    }
+  }
+  if (!spots.length) throw new Error("Pick where the load goes first: a sketch point on the member (exactly there), or a face or edge of the member (its middle)");
+  const out = [];
+  for (const s of spots) {
+    let best = null;
+    const own = s.body && recs.some((q) => q.b === s.body);
+    for (const r of recs) {
+      if (own && r.b !== s.body) continue;
+      const [A, B] = r.s.v, u = unit(sub(B, A)), L = len(sub(B, A)), t = Math.max(0, Math.min(L, dot(sub(s.P, A), u))), Q = add(A, mul(u, t)), d = len(sub(Q, s.P));
+      if (!best || d < best.d) best = { r, t, Q, d, L };
+    }
+    if (!best || (!own && best.d > Math.max(best.r.W || 0, best.r.H || 0) + 5)) throw new Error("A picked point isn't on a member: put the sketch point on the member's line or surface");
+    out.push({ k: lineKey(best.r.s.v[0], best.r.s.v[1]), at: best.Q.map((v) => rnd(v, 2)), t: best.t, r: best.r });
+  }
+  return { doc, pts: out };
+}
 async function addLoad(p) {
+  if (p.how === "point") {
+    const N = Number(p.newton) > 0 ? Number(p.newton) : (Number(p.kg) || 0) * 9.81, dir = DIRS[p.dir] || DIRS.down;
+    if (!(N > 0)) throw new Error("Give the load in kg (or newton)");
+    const { doc, pts } = await loadPoints(p), all = await loadsOf();
+    const where = pts.length === 1 ? `at ${lenShort(pts[0].t)} ${INCH ? "in" : "mm"} along ${pts[0].r.lab} L${lenShort(pts[0].r.len)}` : `shared between ${pts.length} points`;
+    const label = `${Number(p.newton) > 0 ? `${num(N)} N` : INCH ? `${num(Number(p.kg) * LB)} lb` : `${num(Number(p.kg))} kg`} ${p.dir && DIRS[p.dir] ? p.dir : "down"}, ${where}`;
+    all.push({ id: uid(), doc: doc.name, file: doc.file || null, keys: [...new Set(pts.map((q) => q.k))], how: "point", pts: pts.map((q) => ({ k: q.k, at: q.at })), F: mul(dir, N), label });
+    while (all.length > 300) all.shift();
+    await physcad.storage.set("loads", all);
+    return { added: label, loads: (await listLoads()).loads };
+  }
   const { doc, picked, members } = await pickedMembers(p);
   if (!members.length) throw new Error(picked ? "The picked bodies aren't members of a weldment built with this version" : "Pick the members the load is on first: click their bodies");
   const N = Number(p.newton) > 0 ? Number(p.newton) : (Number(p.kg) || 0) * 9.81, dir = DIRS[p.dir] || DIRS.down, how = p.how === "middle" ? "middle" : "spread";
@@ -2829,6 +2882,7 @@ async function analyse(p) {
     const cuts = [0, m.L];
     for (const o of M) if (o !== m) for (const P of [o.A, o.B]) { const t = dot(sub(P, m.A), m.u); if (t > 1 && t < m.L - 1 && len(sub(add(m.A, mul(m.u, t)), P)) < 0.5) cuts.push(t); }
     if (loads.some((l) => l.how === "middle" && l.keys.includes(m.key))) cuts.push(m.L / 2);
+    for (const l of loads) if (l.how === "point") for (const q of l.pts || []) if (q.k === m.key) { const t = dot(sub(q.at, m.A), m.u); if (t > 1 && t < m.L - 1) cuts.push(t); }
     cuts.sort((a, b) => a - b);
     const ts = [0];
     for (let i = 1; i < cuts.length; i++) { const d = cuts[i] - cuts[i - 1]; if (d < 0.5) continue; const k = Math.max(1, Math.round(d / (m.L / per))); for (let j = 1; j <= k; j++) ts.push(cuts[i - 1] + (d * j) / k); }
@@ -2845,12 +2899,13 @@ async function analyse(p) {
   // loads
   const F = new Float64Array(nodes.length * 6), total = [0, 0, 0], put = (ni, f) => { for (let d = 0; d < 3; d++) { F[ni * 6 + d] += f[d]; total[d] += f[d]; } };
   if (p.selfWeight !== false) for (const e of els) { const w = ((M[e.mi].r.kgm || 0) * 9.81) / 1000 * e.Le; put(e.n1, [0, 0, -w / 2]); put(e.n2, [0, 0, -w / 2]); }
-  const used = [];
+  const used = [], loadAt = []; // loadAt: where the loads push, for the picture
   for (const l of loads) {
     const ms = M.filter((m) => l.keys.includes(m.key)); if (!ms.length) continue;
     used.push(l.label);
-    if (l.how === "middle") for (const m of ms) put(nodeAt(add(m.A, mul(m.u, m.L / 2))), mul(l.F, 1 / ms.length));
-    else { const Lt = ms.reduce((a, m) => a + m.L, 0); for (const m of ms) for (const ei of m.els) { const e = els[ei], f = mul(l.F, e.Le / Lt / 2); put(e.n1, f); put(e.n2, f); } }
+    if (l.how === "point") { const on = (l.pts || []).map((q) => ({ q, m: M.find((mm) => mm.key === q.k) })).filter((z) => z.m); for (const { q, m } of on) { const P = add(m.A, mul(m.u, Math.max(0, Math.min(m.L, dot(sub(q.at, m.A), m.u))))); loadAt.push({ P, F: mul(l.F, 1 / on.length) }); put(nodeAt(P), mul(l.F, 1 / on.length)); } }
+    else if (l.how === "middle") for (const m of ms) { const P = add(m.A, mul(m.u, m.L / 2)); loadAt.push({ P, F: mul(l.F, 1 / ms.length) }); put(nodeAt(P), mul(l.F, 1 / ms.length)); }
+    else { const Lt = ms.reduce((a, m) => a + m.L, 0); for (const m of ms) { loadAt.push({ P: add(m.A, mul(m.u, m.L / 2)), F: mul(l.F, m.L / Lt), spread: [m.A, m.B] }); for (const ei of m.els) { const e = els[ei], f = mul(l.F, e.Le / Lt / 2); put(e.n1, f); put(e.n2, f); } } }
   }
   if (len(total) < 1e-6) throw new Error("Nothing loads the frame: tick its own weight, or add a load");
   const sol = solveFrame(nodes, els, fixed, F);
@@ -2874,9 +2929,95 @@ async function analyse(p) {
     deflection: { mm: rnd(dmax, 3), at: r2(nodes[dat]), ratio: dmax > 1e-9 ? Math.round(size / dmax) : null },
     minSafety: worst.sf, worst: worst.sf == null ? null : `${worst.part} (${worst.lab} L${worst.len})`, buckling: bk ? { factor: bk.buckling, member: `${bk.part} (${bk.lab} L${bk.len})` } : null,
     segs: els.map((e) => ({ a: r2(nodes[e.n1]), b: r2(nodes[e.n2]), da: [0, 1, 2].map((d) => rnd(sol.u[e.n1 * 6 + d], 4)), db: [0, 1, 2].map((d) => rnd(sol.u[e.n2 * 6 + d], 4)), util: rnd(M[e.mi].util, 3) })),
-    feetAt: [...feet].map((i) => r2(nodes[i])), warnings,
+    feetAt: [...feet].map((i) => r2(nodes[i])), loadAt: loadAt.map((q) => ({ at: r2(q.P), F: q.F.map((v) => rnd(v, 0)), spread: q.spread ? q.spread.map(r2) : null })), warnings,
     note: "Beam theory: rigid joints, members as lines. Stress is axial plus bending against the yield strength; local effects and the welds are not looked at.",
   };
+}
+
+// The analysis as a drawing sheet: the frame seen from the front and as an isometric (the model's
+// own views), the picture of how it bends, the loads and what holds it, the results, and a table
+// of what every member takes. pdf: true saves that sheet as a PDF as well.
+async function analysisReport(p) {
+  const a = await analyse(p), list = await currentList();
+  const A3 = String(p.size || "A3").toUpperCase() !== "A4";
+  const SW = A3 ? 420 : 297, SH = A3 ? 297 : 210, left = 14, right = SW - 14, top = SH - 14, first = top - 9, floor = A3 ? 62 : 47;
+  const x1 = rnd(left + (right - left) * 0.31), x2 = rnd(left + (right - left) * 0.64), half = rnd((first + floor) / 2), pm = rnd(first - (first - floor) * 0.52);
+  const fs = A3 ? 2.5 : 2.1, lh = fs * 1.55, r2 = (q) => q.map((v) => rnd(v, 2));
+  const shapes = [];
+  const T = (at, text, size, anchor) => shapes.push({ kind: "text", at: r2(at), text, size: size || fs, anchor: anchor || "start" });
+  const Ln = (q, w, pen, dash) => shapes.push({ kind: "line", a: r2(q), b: r2(w), pen: pen || 0.18, ...(dash ? { dash: true } : {}) });
+  const wrap = (text, width, size) => { const n = Math.max(12, Math.floor(width / ((size || fs) * 0.52))), out = []; let cur = ""; for (const w of String(text).split(/\s+/)) { if (cur && (cur + " " + w).length > n) { out.push(cur); cur = w; } else cur = cur ? `${cur} ${w}` : w; } if (cur) out.push(cur); return out; };
+  T([left, top - 4], `Analysis: ${list.doc}`, 4);
+  T([right, top - 4], `Static beam analysis by the Weldments plugin, ${new Date().toISOString().slice(0, 10)}`, 2.4, "end");
+  Ln([left, first], [right, first], 0.35); Ln([x1, first], [x1, floor]); Ln([x2, first], [x2, floor]); Ln([left, half], [x1, half]); Ln([x1, pm], [x2, pm]);
+  T([left + 1.5, first - 4], "Isometric", fs); T([left + 1.5, half - 4], "Front", fs);
+  // ---- how it bends: as built (dashed) and bent (solid, heavier the harder a piece works)
+  {
+    const size = Math.max(...[0, 1, 2].map((k) => Math.max(...a.segs.flatMap((g) => [g.a[k], g.b[k]])) - Math.min(...a.segs.flatMap((g) => [g.a[k], g.b[k]]))));
+    const ex = a.deflection.mm > 1e-9 ? (0.06 * size) / a.deflection.mm : 1, moved = (P, d) => [P[0] + d[0] * ex, P[1] + d[1] * ex, P[2] + d[2] * ex];
+    const pts = a.segs.flatMap((g) => [isoUV(g.a), isoUV(g.b), isoUV(moved(g.a, g.da)), isoUV(moved(g.b, g.db))]);
+    const u0 = Math.min(...pts.map((q) => q[0])), u1 = Math.max(...pts.map((q) => q[0])), v0 = Math.min(...pts.map((q) => q[1])), v1 = Math.max(...pts.map((q) => q[1]));
+    const box = [x1 + 14, pm + 4 * lh + 6, x2 - 14, first - 16], k = Math.min((box[2] - box[0]) / Math.max(u1 - u0, 1), (box[3] - box[1]) / Math.max(v1 - v0, 1));
+    const ox = (box[0] + box[2]) / 2 - ((u0 + u1) / 2) * k, oy = (box[1] + box[3]) / 2 - ((v0 + v1) / 2) * k, S = (P) => { const q = isoUV(P); return [ox + q[0] * k, oy + q[1] * k]; };
+    T([x1 + 1.5, first - 4], "How it bends", fs);
+    for (const g of a.segs) Ln(S(g.a), S(g.b), 0.13, true);
+    for (const g of a.segs) Ln(S(moved(g.a, g.da)), S(moved(g.b, g.db)), g.util >= 1 ? 0.9 : g.util >= 0.5 ? 0.6 : 0.35);
+    for (const f of a.feetAt) { const q = S(f); Ln(q, [q[0] - 2, q[1] - 3.2], 0.25); Ln(q, [q[0] + 2, q[1] - 3.2], 0.25); Ln([q[0] - 2.6, q[1] - 3.2], [q[0] + 2.6, q[1] - 3.2], 0.25); }
+    for (const l of a.loadAt || []) { // an arrow the way it pushes, its head on the member
+      const d0 = isoUV(l.F), dl = Math.hypot(d0[0], d0[1]); if (dl < 1e-9) continue;
+      const d = [d0[0] / dl, d0[1] / dl], tip = S(l.at), tail = [tip[0] - d[0] * 10, tip[1] - d[1] * 10], nrm = [-d[1], d[0]];
+      Ln(tail, tip, 0.35); for (const sg of [-1, 1]) Ln(tip, [tip[0] - d[0] * 2.4 + nrm[0] * sg * 1.1, tip[1] - d[1] * 2.4 + nrm[1] * sg * 1.1], 0.35);
+      if (l.spread) { const q = l.spread.map(S), o = [-d[0] * 1.6, -d[1] * 1.6]; Ln([q[0][0] + o[0], q[0][1] + o[1]], [q[1][0] + o[0], q[1][1] + o[1]], 0.25); }
+      const kg = len(l.F) / 9.81;
+      T([tail[0] + (d[0] > 0.3 ? -1 : 1), tail[1] + (d[1] < 0 ? 1 : -3)], `${INCH ? `${num(kg * LB)} lb` : `${num(kg)} kg`}${l.spread ? " spread" : ""}`, fs * 0.9, d[0] > 0.3 ? "end" : "start");
+    }
+    { const q = S(moved(a.deflection.at, [0, 0, 0])); shapes.push({ kind: "circle", c: r2(q), r: 1.1, pen: 0.25 }); }
+    wrap(`Dashed: as built. Solid: bent, shown ${ex >= 10 ? Math.round(ex) : ex.toFixed(1)} times too much; a heavier line works harder (heaviest: at or past its yield strength). Arrows: the loads. Triangles: the feet that hold it. Circle: where it moves most.`, x2 - x1 - 4).slice(0, 4).forEach((t, i) => T([x1 + 1.5, pm + 4 * lh - i * lh], t, fs * 0.9));
+  }
+  // ---- the loads and the results, in words
+  {
+    const dS = (mm) => (INCH ? `${rnd(mm / IN, 3)} in` : `${mm} mm`), sf = a.minSafety;
+    const verdict = sf == null ? "" : sf < 1 ? "It yields: too weak for this load." : sf < 1.5 ? "Very little margin." : sf < 3 ? "Some margin; many frames are built to 2 to 3." : "Plenty of margin.";
+    const yl = [...new Set(a.members.map((m) => m.yield))];
+    const blocks = [["Loads", [...a.loads.map((l) => `- ${l}`), a.selfWeight ? "- The frame's own weight" : "(The frame's own weight is left out.)", INCH ? `In all: ${num(a.totalLoad.kg * LB)} lb` : `In all: ${a.totalLoad.kg} kg (${a.totalLoad.newton} N)`, `Held by ${a.supports} ${a.feet} ${a.supports === 1 ? "foot" : "feet"}.`]],
+      ["Results", [`Largest deflection: ${dS(a.deflection.mm)} at ${a.deflection.at.map((v) => (INCH ? rnd(v / IN, 2) : v)).join(", ")}${a.deflection.ratio ? ` (1/${a.deflection.ratio} of the frame's size).` : "."}`,
+        sf == null ? "No stress to speak of." : `Lowest safety factor against yield: ${sf}, in ${a.worst}. ${verdict}`,
+        a.buckling ? `Buckling: the member nearest to it, ${a.buckling.member}, carries 1/${a.buckling.factor} of its buckling load${a.buckling.factor < 3 ? ": too close." : "."}` : "",
+        `Yield strength used: ${yl.map((v) => (INCH ? `${rnd(v / 6.89476, 1)} ksi` : `${v} MPa`)).join(", ")}.`, ...a.warnings, a.note].filter(Boolean)]];
+    let y = pm - 5;
+    for (const [head, lines] of blocks) {
+      if (y < floor + 3) break;
+      T([x1 + 1.5, y], head, fs * 1.15); y -= lh * 1.15;
+      for (const ln of lines) for (const t of wrap(ln, x2 - x1 - 4)) { if (y < floor + 2) break; T([x1 + 1.5, y], t); y -= lh; }
+      y -= lh * 0.6;
+    }
+  }
+  // ---- what every member takes, weakest first
+  {
+    const cols = [[`Stress ${INCH ? "ksi" : "MPa"}`, (m) => (INCH ? rnd(m.stress / 6.89476, 2) : m.stress)], ["Safety", (m) => m.sf], [`Force ${INCH ? "lbf" : "N"}`, (m) => (INCH ? rnd(m.axial / 4.44822, 0) : m.axial)], [`Moment ${INCH ? "lbf ft" : "Nm"}`, (m) => (INCH ? rnd(m.moment / 1.35582, 1) : m.moment)], ["Buckling", (m) => m.buckling]];
+    const w = right - x2 - 3, cw = w * 0.136, xs = cols.map((c, i) => right - 1.5 - (cols.length - 1 - i) * cw), ts = A3 ? 2.4 : 2;
+    let y = first - 4;
+    T([x2 + 1.5, y], "Members, weakest first", fs); y -= lh * 1.4;
+    T([x2 + 1.5, y], "Member", ts); cols.forEach((c, i) => T([xs[i], y], c[0], ts * 0.92, "end")); y -= 1.4; Ln([x2 + 1.5, y], [right - 1.5, y]); y -= ts * 1.5;
+    const pitch = ts * 1.62, fit = Math.max(1, Math.floor((y - floor - 3 * lh) / pitch)), rows = a.members.slice(0, fit);
+    for (const m of rows) { T([x2 + 1.5, y], `${m.part}  ${m.lab} L${lenShort(m.len)}`.slice(0, A3 ? 34 : 26), ts); cols.forEach((c, i) => { const v = c[1](m); T([xs[i], y], v == null ? "-" : String(v), ts, "end"); }); y -= pitch; }
+    if (a.members.length > rows.length) { T([x2 + 1.5, y], `and ${a.members.length - rows.length} more, all with more margin`, ts); y -= pitch; }
+    wrap("Force: along the member, minus is compression. Moment: its largest bending moment. Buckling: how many times its load it would take to buckle (below 3 is too close).", w, ts).forEach((t, i) => T([x2 + 1.5, y - 1 - i * ts * 1.5], t, ts * 0.92));
+  }
+  const bodies = [...list.rows.flatMap((r) => r.bodies), ...(list.plates || []).flatMap((c) => c.bodies)];
+  const d = await cmd("drawing.create", { bodies, template: "single", dimensions: "none", size: A3 ? "A3" : "A4", orientation: "landscape", name: `Analysis: ${list.doc}`, open: p.open !== false });
+  const id = d && (d.id || (d.drawing && d.drawing.id));
+  const failed = [];
+  // the two views of the model, each fitted in its box
+  const fitIn = (uv, box) => { const u0 = Math.min(...uv.map((q) => q[0])), u1 = Math.max(...uv.map((q) => q[0])), v0 = Math.min(...uv.map((q) => q[1])), v1 = Math.max(...uv.map((q) => q[1])); return { scale: rnd(Math.min((box[2] - box[0] - 16) / Math.max(u1 - u0, 1), (box[3] - box[1] - 22) / Math.max(v1 - v0, 1)), 5), at: [rnd((box[0] + box[2]) / 2), rnd((box[1] + box[3]) / 2 - 2)] }; };
+  const P3 = list.marks.flatMap((m) => m.pts), fr = fitIn(P3.map((q) => [q[0], q[2]]), [left, floor, x1, half]), is = fitIn(P3.map(isoUV), [left, half, x1, first]);
+  try { await cmd("drawing.update", { id, scale: fr.scale, title: { title: `Analysis ${list.doc}` }, views: [{ id: "v-front", at: fr.at, scale: fr.scale }] }); } catch (x) { failed.push(`Front view: ${x && x.message ? x.message : x}`); }
+  try { await cmd("drawing.addView", { id, from: "iso", at: is.at, scale: is.scale }); } catch (x) { failed.push(`Isometric view: ${x && x.message ? x.message : x}`); }
+  await cmd("drawing.addShape", { id, shapes });
+  let saved = null;
+  if (p.pdf) { try { const e = await cmd("drawing.export", { id, format: "pdf", ...(p.path ? { path: p.path } : {}) }); saved = (e && (e.path || e.saved || (e.files && e.files[0]))) || true; } catch (x) { failed.push(`PDF: ${x && x.message ? x.message : x}`); } }
+  await physcad.ui.toast(`Analysis sheet made${saved ? " and saved as PDF" : ""}`, failed.length ? "error" : "success");
+  return { made: [id], failed, saved, minSafety: a.minSafety, deflection: a.deflection };
 }
 
 // ---------------------------------------------------------------- commands
@@ -2918,7 +3059,8 @@ if (typeof physcad !== "undefined") {
   register({ id: "feet", title: "Add castors or feet", description: "A stand-in model of a castor (kind: castor, size: wheel diameter 50 | 75 | 100 | 125 | 160 | 200) or a levelling foot (kind: foot, size: 8 | 10 | 12 | 16 for M8…M16) under the free end of every picked upright; under its end cap when it has one. legs: true takes every leg in the document instead of the picked ones. plate: true first makes a matching mounting plate on each leg that has none (a castor: its own plate size and hole pattern; a foot: the section's size with a hole for the stud), thickness mm thick (default 6), corner: its corner radius. height: extend (added below, the default) | keep (the leg is shortened by the castor's or foot's height, so the top stays as high as drawn; the weldment is rebuilt).", params: obj({ legs: B, plate: B, thickness: N, corner: N, height: S, kind: S, size: N, bodies: { type: "array" } }), run: (p) => addFeet(p || {}) });
   register({ id: "castors", title: "Castor sizes", description: "The castor and foot sizes, with each castor's plate and hole pattern (typical values).", run: async () => ({ castors: Object.entries(CASTORS).map(([size, c]) => ({ size: Number(size), plate: c.plate, holes: c.holes, height: c.h })), feet: Object.entries(FEET).map(([size, f]) => ({ size: Number(size), base: f.base, stud: f.stud })) }) });
   register({ id: "quickTable", title: "Table from sizes", description: "A table frame straight from its sizes: tw (X) by td (Y), th high, standing on Z = 0; rails: none | short | long | all with rail: their height. Its lines are made as sketches (kept: edit them and rebuild), then the members are built with build's settings (type, w, h, d, t, joint, …).", params: obj({ tw: N, td: N, th: N, rails: S, rail: N, type: S, w: N, h: N, d: N, t: N, f: N, radii: B, joint: S, priority: S, maxMitre: N, gap: N, fit: B, joinLines: B, footCut: S, rotation: N, alignX: N, alignY: N, material: S, component: B }), run: (p) => quickTable(p || {}) });
-  register({ id: "loadAdd", title: "Add a load", description: "A load on the picked members (or bodies: [ids]), kept for the analysis: kg (or newton), dir: down | up | +x | -x | +y | -y, how: spread (shared out along the members by their length) | middle (shared equally between the members' middles).", params: obj({ kg: N, newton: N, dir: S, how: S, bodies: { type: "array" } }), run: (p) => addLoad(p || {}) });
+  register({ id: "loadAdd", title: "Add a load", description: "A load on the picked members (or bodies: [ids]), kept for the analysis: kg (or newton), dir: down | up | +x | -x | +y | -y, how: spread (shared out along the members by their length) | middle (shared equally between the members' middles) | point (at the picked spots, shared equally: a sketch point on a member is exactly there, a picked face or edge of a member is its middle; or point: [x, y, z]; each is brought onto its member's centre line).", params: obj({ kg: N, newton: N, dir: S, how: S, bodies: { type: "array" }, point: { type: "array" } }), run: (p) => addLoad(p || {}) });
+  register({ id: "analysisReport", title: "Analysis sheet", description: "The analysis as a drawing sheet: the frame from the front and as an isometric, the picture of how it bends with the loads and feet, the loads and results in words, and a table of what every member takes. feet, selfWeight, yields as analyse; size: A3 (default) | A4; pdf: true also saves it as a PDF (path, or a dialog); open: false leaves the drawings workspace closed.", params: obj({ feet: S, selfWeight: B, yields: { type: "object" }, size: S, pdf: B, path: S, open: B }), run: (p) => analysisReport(p || {}) });
   register({ id: "loadList", title: "Loads", description: "The loads kept for this document's analysis.", run: () => listLoads() });
   register({ id: "loadRemove", title: "Remove a load", description: "Remove a load (id from loadList), or all: true.", params: obj({ id: S, all: B }), run: (p) => removeLoad(p || {}) });
   register({ id: "analyse", title: "Work the frame out", description: "A static beam analysis of the document's weldments as one frame with rigid joints. feet: fixed | pinned (the free ends that point down are the supports); selfWeight: false leaves the members' own weight out; yields: {steel, stainless, aluminium} MPa (default 235, 205, 160). Answers: the largest deflection, and per member its stress, safety factor against yield, axial force (N, minus is compression), bending moment (Nm) and buckling factor; the weakest member; the frame's pieces with their movement, for drawing.", params: obj({ feet: S, selfWeight: B, yields: { type: "object" } }), run: (p) => analyse(p || {}) });
@@ -2940,4 +3082,4 @@ if (typeof physcad !== "undefined") {
   register({ id: "open", title: "Weldments", description: "Open the Weldments panel.", run: () => physcad.ui.openPanel("panel") });
   physcad.ui.addToolbarButton({ command: "open", tip: "Weldments" });
 }
-if (typeof module !== "undefined") module.exports = { wire: WIRE, frac, setInch: (v) => { INCH = !!v; }, sectionProps, beamK, solveFrame, STRUCT, nestBars, addGussets, addHoles, addFeet, quickTable, addCaps, listCaps, removeCaps, saveCapDxf, capDxf, capSpec, CATALOG, makeProfile, planFrame, build, turnMembers, listFrames, removeFrame, updateFrame, axisAngle, envelope, currentList, csvOf, sheetHtml, makeDrawings, rowsOf };
+if (typeof module !== "undefined") module.exports = { wire: WIRE, frac, setInch: (v) => { INCH = !!v; }, sectionProps, beamK, solveFrame, analysisReport, addLoad, analyse, STRUCT, nestBars, addGussets, addHoles, addFeet, quickTable, addCaps, listCaps, removeCaps, saveCapDxf, capDxf, capSpec, CATALOG, makeProfile, planFrame, build, turnMembers, listFrames, removeFrame, updateFrame, axisAngle, envelope, currentList, csvOf, sheetHtml, makeDrawings, rowsOf };

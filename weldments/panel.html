@@ -294,11 +294,12 @@
   <label class="chk"><input type="checkbox" id="femSelf" checked> The frame's own weight</label>
   <pc-row label="Load (kg)" id="row-load"><input type="number" id="femKg" value="100" min="0"></pc-row>
   <pc-row label="Pushing"><select id="femDir"><option value="down">Down</option><option value="+x">Along +X</option><option value="-x">Along -X</option><option value="+y">Along +Y</option><option value="-y">Along -Y</option><option value="up">Up</option></select></pc-row>
-  <pc-row label="Placed"><select id="femHow" title="Spread: shared out along the picked members by their length. At their middles: shared equally between the picked members, each at its middle"><option value="spread">Spread along them</option><option value="middle">At their middles</option></select></pc-row>
+  <pc-row label="Placed"><select id="femHow" title="Spread: shared out along the picked members by their length. At their middles: shared equally between the picked members, each at its middle"><option value="spread">Spread along them</option><option value="middle">At their middles</option><option value="point" title="At a picked spot. A sketch point on the member puts it exactly there; a picked face or edge of a member puts it at that face's or edge's middle">At a picked point</option></select></pc-row>
+  <p class="hint note" id="femPointHint" style="display: none">Pick a sketch point drawn on the member: the load goes exactly there. A picked face or edge of a member puts it at the middle of that face or edge. Several picked points share the load.</p>
   <div class="actions"><button id="femAdd" title="Pick the members that carry it first">Add this load on the picked members</button></div>
   <div id="femLoads"></div>
   <pc-row label="Yield MPa" id="row-yield"><div class="xyz"><input type="number" id="ySteel" value="235" title="Steel"><input type="number" id="yStainless" value="205" title="Stainless"><input type="number" id="yAlu" value="160" title="Aluminium"></div></pc-row>
-  <div class="actions"><button class="primary" id="femRun">Work it out</button></div>
+  <div class="actions three"><button id="femSheet" title="A drawing sheet with the frame from the front and as an isometric, the picture of how it bends with its loads, the results and a table of every member. Its size is the sheet size set under Drawings">Report sheet</button><button id="femPdf" title="Makes the report sheet and saves it as a PDF">Report PDF…</button><button class="primary" id="femRun">Work it out</button></div>
   <p id="femStatus" class="note hint" style="white-space: pre-wrap"></p>
   <div id="femView" style="margin: 0 12px"></div>
   <div id="femTable"></div>
