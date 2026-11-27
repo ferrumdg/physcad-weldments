@@ -40,8 +40,13 @@
   </details>
 
   <details class="sec" id="sec-raise"><summary>Raise from an outline</summary>
-  <p class="hint note">Pick a sketch (or lines of it): every corner gets an upright.</p>
+  <p class="hint note">Pick a sketch (or lines of it): its corners get a line across, square to the sketch.</p>
   <pc-row label="Height"><pc-number id="rh" kind="length" value="-700" title="Minus goes down (the other way from the sketch's plus side)"></pc-number></pc-row>
+  <pc-row label="Lines across">
+    <select id="rcross" title="Where a line joins the outline to its copy. Level lines only: the rails of a frame get them, the kinks and feet of legs drawn in the outline don't">
+      <option value="all">At every corner</option><option value="level">Only at level lines (not at kinks and feet)</option><option value="none">None</option>
+    </select>
+  </pc-row>
   <label class="chk"><input type="checkbox" id="routline" checked> The outline again at the far end</label>
   <div class="actions"><button class="primary" id="raiseGo">Raise</button></div>
   </details>

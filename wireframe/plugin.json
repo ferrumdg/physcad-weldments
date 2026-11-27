@@ -1,7 +1,7 @@
 {
   "id": "com.ferrum.wireframe",
   "name": "Wireframe",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "author": "Ferrum",
   "description": "3D wireframes out of ordinary sketches: raise a frame from an outline, join two picks with a line, a table from its sizes, a line by its coordinates. It works out the planes and makes the sketches itself, with no construction planes.",
   "apiVersion": 1,

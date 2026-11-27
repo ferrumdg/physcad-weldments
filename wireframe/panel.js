@@ -127,7 +127,7 @@ function shapeArgs() {
   return o;
 }
 
-const KEEP = ["rh", "jfd", "jtd", "sat", "ax", "ay", "az", "bx", "by", "bz", "bleg", "dcount", "rx", "ry", "rz", "rcount", "mat"], KEEPSEL = ["jfrom", "jto", "splane", "mplane", "stype"], KEEPCHK = ["routline", "psketch"];
+const KEEP = ["rh", "jfd", "jtd", "sat", "ax", "ay", "az", "bx", "by", "bz", "bleg", "dcount", "rx", "ry", "rz", "rcount", "mat"], KEEPSEL = ["jfrom", "jto", "splane", "mplane", "stype", "rcross"], KEEPCHK = ["routline", "psketch"];
 async function save() {
   const s = { shapeVals };
   for (const id of KEEP) s[id] = val(id);
@@ -139,7 +139,7 @@ const after = async (r) => { made(r); await save(); await refreshList(); };
 const go = (id, fn) => $(id).addEventListener("click", () => busy($(id), fn));
 
 go("shapeGo", async () => { const r = await run("shape", shapeArgs()); await after(r); if (r.note) status(`${$("status").textContent}\n${r.note}`); });
-go("raiseGo", async () => after(await run("raise", { height: val("rh"), outline: $("routline").checked })));
+go("raiseGo", async () => after(await run("raise", { height: val("rh"), outline: $("routline").checked, cross: $("rcross").value })));
 go("joinGo", async () => after(await run("connect", joinArgs())));
 go("braceGo", async () => after(await run("brace", { leg: val("bleg") })));
 go("braceAll", async () => after(await run("brace", { leg: val("bleg"), all: true })));

@@ -424,7 +424,11 @@ async function linesFor(rc) {
     const ns = picks.map((q) => q.normal).filter(Boolean);
     // square to the sketch they are in (to the plus side of its main axis); lines from several places: up
     if (ns.length === picks.length && ns.every((q) => Math.abs(dot(q, ns[0])) > 0.9999)) { const k = [0, 1, 2].reduce((m, i) => (Math.abs(ns[0][i]) > Math.abs(ns[0][m]) + 1e-9 ? i : m), 0); dir = ns[0][k] < 0 ? mul(ns[0], -1) : ns[0]; }
-    const off = mul(dir, rc.height), lines = nodesOf(picks).map((P) => ({ A: P, B: add(P, off) }));
+    // which corners get a line across: all of them, only the ends of level lines (a frame's rails: a
+    // leg's kinks and feet get none, so each leg stays a flat shape of its own), or none
+    const level = picks.filter((q) => Math.abs(q.B[2] - q.A[2]) < 0.02 * len(sub(q.B, q.A)));
+    const across = (P) => rc.cross === "none" ? false : rc.cross === "level" ? level.some((q) => len(sub(q.A, P)) < 0.01 || len(sub(q.B, P)) < 0.01) : true;
+    const off = mul(dir, rc.height), lines = nodesOf(picks).filter(across).map((P) => ({ A: P, B: add(P, off) }));
     if (rc.outline !== false) for (const q of picks) lines.push({ A: add(q.A, off), B: add(q.B, off) });
     return lines;
   }
@@ -450,7 +454,7 @@ async function raise(p) {
   const h = Number(p.height);
   if (!isFinite(h) || Math.abs(h) < 0.5) throw new Error("Give a height (minus goes the other way)");
   const picks = await linePicks(1, "Pick the outline first: a sketch, or some of its lines");
-  return make({ op: "raise", refs: lineRefs(picks), height: h, outline: p.outline !== false }, `raised ${num(h)}`, srcOf(picks));
+  return make({ op: "raise", refs: lineRefs(picks), height: h, outline: p.outline !== false, cross: ["level", "none"].includes(p.cross) ? p.cross : "all" }, `raised ${num(h)}`, srcOf(picks));
 }
 async function connect(p) {
   const picks = await two("things to join: lines, straight edges or corners");
@@ -596,7 +600,7 @@ if (typeof physcad !== "undefined") {
   const obj = (properties) => ({ type: "object", properties });
   const N = { type: "number" }, S = { type: "string" }, B = { type: "boolean" }, A = { type: "array" };
   const reg = (id, title, description, params, run) => physcad.commands.register({ id, title, description, params: obj(params), run: (p) => run(p || {}) });
-  reg("raise", "Raise a frame from an outline", "From the picked sketch outline (a sketch, or lines of it): an upright at every corner, height mm long (square to the sketch; minus goes the other way), and the outline again at their far end unless outline: false. The lines come as sketches on offset origin planes.", { height: N, outline: B }, raise);
+  reg("raise", "Raise a frame from an outline", "From the picked sketch outline (a sketch, or lines of it): an upright at every corner, height mm long (square to the sketch; minus goes the other way), and the outline again at their far end unless outline: false. cross: all (default) | level (a line across only at the ends of the outline's level lines: not at the kinks and feet of legs drawn in it) | none. The lines come as sketches on offset origin planes.", { height: N, outline: B, cross: S }, raise);
   reg("connect", "Join two picks with a line", "A line between the two picked things (sketch lines, straight body edges, body corners). from / to: where on each line: start | mid | end | fromStart | fromEnd (with fromDist / toDist, mm). A line's start is its end nearer minus on its main axis.", { from: S, fromDist: N, to: S, toDist: N }, connect);
   reg("picks", "What is picked", "The picked lines and points, and where a connection with these settings would run.", { from: S, fromDist: N, to: S, toDist: N }, describePicks);
   reg("line", "Line in space", "A line from a: [x, y, z] to b: [x, y, z], or from a along dir: [x, y, z] for length mm.", { a: A, b: A, dir: A, length: N }, line);
