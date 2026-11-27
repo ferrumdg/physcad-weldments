@@ -1,6 +1,9 @@
-// The Weldments panel: picks the profile and joint options and runs the plugin's commands.
+// The Weldments panel. Three steps as tabs: Lines (the wireframe), Members (profile, joints,
+// build, plates and holes), Output (cut list, drawings, analysis). It sets things up and runs the
+// plugin's commands.
 const $ = (id) => document.getElementById(id);
-const status = (text, err) => { $("status").textContent = text || ""; $("status").classList.toggle("err", !!err); };
+// One message line for all three steps, above the part that scrolls: always in view.
+const status = (text, err) => { const el = $("status"), was = el.textContent; el.textContent = text || ""; el.classList.toggle("err", !!err); if ((was.match(/\n/g) || []).length !== (el.textContent.match(/\n/g) || []).length || !was !== !el.textContent) remeasure(); };
 const run = (id, args) => physcad.commands.run(id, args || {});
 const FIELDS = ["h", "w", "d", "t", "f"];
 const LABELS = { shs: { w: "Side", t: "Wall" }, rhs: { h: "Height", w: "Width", t: "Wall" }, chs: { d: "Diameter", t: "Wall" }, angle: { h: "Leg (up)", w: "Leg (across)", t: "Thickness" }, flat: { w: "Width", t: "Thickness" }, round: { d: "Diameter" }, square: { w: "Side" }, tslot: { w: "Width", h: "Height" } };
@@ -90,7 +93,7 @@ function watchRoom() {
     if (v < limit - 2) setMax(v);
   }, { threshold: Array.from({ length: 401 }, (_, i) => i / 400) }).observe(document.documentElement);
   for (const d of document.querySelectorAll("details.sec")) d.addEventListener("toggle", () => {
-    if (d.open && $("oneOpen").checked) for (const o of document.querySelectorAll("details.sec")) if (o !== d) o.open = false; // opening one closes the rest
+    if (d.open && $("oneOpen").checked) for (const o of d.closest(".tab").querySelectorAll("details.sec")) if (o !== d) o.open = false; // opening one closes the rest (of its step)
     remeasure();
   });
   setInterval(() => { const h = outerH(); if (h !== lastOuter) { lastOuter = h; remeasure(); } }, 1000);
@@ -106,9 +109,26 @@ function summaries() {
 }
 const fold = (ids, open) => { for (const id of ids) $(`sec-${id}`).open = open; };
 
+// ---- the three steps
+let tab = "lines";
+const TABS = ["lines", "members", "output"];
+function setTab(t, keep) {
+  tab = TABS.includes(t) ? t : "lines";
+  for (const b of $("tabs").querySelectorAll("button")) b.classList.toggle("on", b.dataset.tab === tab);
+  for (const k of TABS) $(`tab-${k}`).classList.toggle("on", k === tab);
+  if (!keep) status("");
+  $("scroll").scrollTop = 0;
+  physcad.storage.set("tab", tab);
+  refreshPicked(); remeasure();
+}
+let wirePicked = async () => {}; // (the Lines step's own look at what is picked: set further down)
 async function refreshPicked() {
-  try { const r = await run("picked"); $("picked").textContent = r.members ? `${r.members} member${r.members === 1 ? "" : "s"} picked (for end caps).` : r.lines ? `${r.lines} line${r.lines === 1 ? "" : "s"} picked.` : "Pick sketch lines, a sketch or straight body edges."; }
-  catch (e) { /* nothing picked */ }
+  if (tab === "lines") return wirePicked();
+  try {
+    const r = await run("picked"), n = (k, w) => `${k} ${w}${k === 1 ? "" : "s"} picked`;
+    $("picked").textContent = tab === "output" ? (r.members ? `${n(r.members, "member")}: a load goes on these.` : "Lists and drawings are of every weldment in the document.")
+      : r.members ? `${n(r.members, "member")}: for end caps, gussets and holes.` : r.lines ? `${n(r.lines, "line")}: Build frame puts members on them.` : "Nothing picked: pick sketch lines, a sketch or straight body edges.";
+  } catch (e) { /* nothing picked */ }
 }
 
 // The drop-down lists open in the system's own colours: give their rows the theme's (dark rows for
@@ -189,14 +209,18 @@ async function init() {
     $("size").value = i < 0 ? "custom" : String(i);
   });
   watchRoom();
+  for (const b of $("tabs").querySelectorAll("button")) b.addEventListener("click", () => setTab(b.dataset.tab));
+  $("toMembers").addEventListener("click", () => setTab("members"));
+  $("toOutput").addEventListener("click", () => setTab("output"));
   const one = await physcad.storage.get("oneOpen");
   $("oneOpen").checked = one == null ? true : !!one; // on unless switched off
-  const keepOne = () => { if (!$("oneOpen").checked) return; const open = [...document.querySelectorAll("details.sec")].filter((d) => d.open); for (const d of open.slice(1)) d.open = false; };
+  const keepOne = () => { if (!$("oneOpen").checked) return; for (const t of document.querySelectorAll(".tab")) { const open = [...t.querySelectorAll("details.sec")].filter((d) => d.open); for (const d of open.slice(1)) d.open = false; } };
   $("oneOpen").addEventListener("change", () => { physcad.storage.set("oneOpen", $("oneOpen").checked); keepOne(); });
   keepOne();
   for (const ev of ["change", "click", "input"]) document.addEventListener(ev, () => setTimeout(summaries, 0));
   physcad.events.on("selectionChanged", refreshPicked);
-  refreshPicked();
+  await initLines();
+  setTab((await physcad.storage.get("tab")) || "lines", true);
   for (const ev of ["documentOpened"]) { try { physcad.events.on(ev, () => { refreshFrames(); refreshCaps(); }); } catch (e) { /* not in this version */ } }
   refreshFrames();
   initCaps();
@@ -225,12 +249,13 @@ async function after() {
 }
 function buildArgs() { const args = { ...settings() }; delete args.size; return args; }
 
-$("build").addEventListener("click", () => busy($("build"), async () => {
+async function buildPicked() {
   await physcad.storage.set("settings", settings());
   const r = await runBuild("build", buildArgs());
   status(r.text, r.bad);
   await after();
-}));
+}
+$("build").addEventListener("click", () => busy($("build"), buildPicked));
 
 // The weldments already built: rebuild (after the sketch changed), rebuild with the settings above, delete.
 async function refreshFrames() {
@@ -312,16 +337,9 @@ $("capAdd").addEventListener("click", async () => {
   btn.disabled = false;
 });
 for (const id of ["capMode", "capFour", "capCentre"]) for (const ev of ["click", "change"]) $(id).addEventListener(ev, () => setTimeout(() => { capShow(); remeasure(); }, 0));
-// ---- the quick table, gussets, holes, castors and feet
+// ---- gussets, holes, castors and feet
 const gStatus = (text, err) => { $("gStatus").textContent = text || ""; $("gStatus").style.color = err ? "var(--error)" : ""; remeasure(); };
 const tryG = (id, fn) => $(id).addEventListener("click", async () => { const b = $(id); b.disabled = true; try { await fn(); } catch (e) { gStatus(e && e.message ? e.message : String(e), true); } b.disabled = false; });
-$("quickGo").addEventListener("click", () => busy($("quickGo"), async () => {
-  await physcad.storage.set("settings", settings());
-  await physcad.storage.set("quick", { qw: Number($("qw").value), qd: Number($("qd").value), qh: Number($("qh").value), qrail: Number($("qrail").value), qrails: $("qrails").value });
-  const r = await runBuild("quickTable", { ...buildArgs(), tw: Number($("qw").value), td: Number($("qd").value), th: Number($("qh").value), rails: $("qrails").value, rail: Number($("qrail").value) });
-  status(r.text, r.bad);
-  await after();
-}));
 tryG("gussetGo", async () => { const r = await run("gusset", { a: Number($("gA").value), thickness: Number($("gT").value), relief: Number($("gR").value) || 0, sides: $("gSides").value }); gStatus(`${r.caps} gusset${r.caps === 1 ? "" : "s"} made. Its DXF is under End caps.`); await refreshCaps(); });
 tryG("bracketGo", async () => {
   const r = await run("brackets", { riser: Number($("bkRiser").value) || 0, steps: Number($("bkSteps").value), length: Number($("bkLen").value), h: mmOf("bkH"), w: mmOf("bkW"), t: mmOf("bkT"), board: Number($("bkBoard").value) || 0 });
@@ -413,9 +431,6 @@ async function initCaps() {
     $("footKind").innerHTML = castors.map((c) => `<option value="castor:${c.size}" title="${c.size} mm wheel, ${c.height} mm high">Castor ${c.size}</option>`).join("") + cat.feet.map((f) => `<option value="foot:${f.size}">Foot M${f.size}</option>`).join("");
     $("footKind").value = "castor:100";
   } catch (e) { /* no list */ }
-  const q = (await physcad.storage.get("quick")) || {};
-  for (const k of ["qw", "qd", "qh", "qrail"]) if (typeof q[k] === "number" && q[k] > 0) $(k).value = q[k];
-  if (q.qrails) $("qrails").value = q.qrails;
   const lo = (await physcad.storage.get("listOpts")) || {};
   if (typeof lo.stock === "number") $("stock").value = lo.stock;
   if (typeof lo.kerf === "number") $("kerf").value = lo.kerf;
@@ -458,11 +473,141 @@ function showTable(l) {
 // what the cut list is worked out with: the bar plan and the prices
 const listOpts = () => ({ stock: Number($("stock").value) || 0, kerf: Number($("kerf").value) || 0, prices: { steel: Number($("prSteel").value) || 0, stainless: Number($("prStainless").value) || 0, aluminium: Number($("prAlu").value) || 0 } });
 const saveList = () => physcad.storage.set("listOpts", { ...listOpts(), welds: $("weldSym").checked });
-$("list").addEventListener("click", () => busy($("list"), async () => { fold(["profile", "joints", "placement"], false); await saveList(); showTable(await run("cutList", listOpts())); status(""); }));
+$("list").addEventListener("click", () => busy($("list"), async () => { await saveList(); showTable(await run("cutList", listOpts())); status(""); }));
 $("csv").addEventListener("click", () => busy($("csv"), async () => { await saveList(); await run("saveCutList", listOpts()); }));
 $("sheet").addEventListener("click", () => busy($("sheet"), async () => { await run("saveCutSheet"); }));
 const drawn = (r) => status(`${r.made.length} drawing${r.made.length === 1 ? "" : "s"} made.${r.failed.length ? "\n" + r.failed.join("\n") : ""}`, r.failed.length > 0);
 $("drawings").addEventListener("click", () => busy($("drawings"), async () => drawn(await run("drawings", { size: $("dsize").value, iso: $("iso").checked, welds: $("weldSym").checked }))));
 $("partdrawings").addEventListener("click", () => busy($("partdrawings"), async () => drawn(await run("drawings", { perPart: true }))));
+
+
+// ================================================================ the Lines step
+// (what used to be the Wireframe plugin's panel; its commands are the plugin's wire… ones)
+const LINES = (() => {
+const run = (id, args) => physcad.commands.run(`wire${id[0].toUpperCase()}${id.slice(1)}`, args || {});
+const val = (id) => Number($(id).value);
+const made = (r) => status(`${r.name}: ${r.lines} line${r.lines === 1 ? "" : "s"} in ${r.sketches.length} sketch${r.sketches.length === 1 ? "" : "es"}${r.planes.length ? ` and ${r.planes.length} plane${r.planes.length === 1 ? "" : "s"}` : ""}. ${r.selected} line${r.selected === 1 ? " is" : "s are"} picked.`);
+
+// ---- what is picked, and where a join would run
+const joinArgs = () => ({ from: $("jfrom").value, fromDist: val("jfd"), to: $("jto").value, toDist: val("jtd") });
+const xyz = (p) => p.map((v) => String(Math.round(v * 100) / 100)).join(", ");
+async function refreshPicked() {
+  $("row-jfd").style.display = $("jfrom").value.startsWith("from") ? "" : "none";
+  $("row-jtd").style.display = $("jto").value.startsWith("from") ? "" : "none";
+  let r;
+  try { r = await run("picks", joinArgs()); } catch (e) { return; }
+  const parts = [];
+  if (r.lines) parts.push(`${r.lines} line${r.lines === 1 ? "" : "s"}`);
+  if (r.points) parts.push(`${r.points} point${r.points === 1 ? "" : "s"}`);
+  if (tab === "lines") $("picked").textContent = parts.length ? `${parts.join(" and ")} picked.` : "Nothing picked: the tools below say what each needs.";
+  const pv = $("jprev");
+  if (r.count !== 2) pv.textContent = r.count ? `${r.count} picked: a join needs exactly two.` : "";
+  else if (r.error) pv.textContent = r.error;
+  else pv.textContent = `${r.picks.map((q, i) => (q.point ? `${i + 1}: point ${xyz(q.point)}` : `${i + 1}: start ${xyz(q.start)}  end ${xyz(q.end)}`)).join("\n")}\nline: ${xyz(r.from)}  to  ${xyz(r.to)}`;
+  pv.style.whiteSpace = "pre-wrap";
+}
+
+// ---- the wireframes already made
+async function refreshList() {
+  let ws = [];
+  try { ws = (await run("list")).wireframes || []; } catch (e) { ws = []; }
+  const box = $("wires"); box.textContent = "";
+  $("wallrow").style.display = ws.length ? "" : "none";
+  $("wRebuildAll").style.display = ws.some((w) => w.canRebuild) ? "" : "none";
+  $("wireshint").textContent = ws.length ? "New lines are picked as they are made, ready for the Members step." : "None yet: make a frame from sizes, or draw a sketch and raise it.";
+  $("sum-wires").textContent = ws.length ? String(ws.length) : "none";
+  for (const w of ws) {
+    const row = document.createElement("div"); row.className = "frame";
+    const head = document.createElement("div"), b = document.createElement("b"); b.textContent = w.name;
+    head.append(b, document.createTextNode(`  ${w.what}, ${w.lines} line${w.lines === 1 ? "" : "s"}`));
+    const btns = document.createElement("div"); btns.className = "btns";
+    const mk = (text, tip, fn) => { const x = document.createElement("button"); x.textContent = text; x.title = tip; x.addEventListener("click", () => fn(x)); btns.append(x); return x; };
+    mk("Members →", "Pick this wireframe's lines and go to the Members step, to build on them", (x) => busy(x, async () => { const r = await run("select", { id: w.id }); setTab("members"); status(`${r.selected} line${r.selected === 1 ? "" : "s"} of ${w.name} picked: choose the profile and press Build frame.`); }));
+    mk("Pick", "Pick this wireframe's lines (and the outline it was raised from)", (x) => busy(x, async () => { const r = await run("select", { id: w.id }); status(`${r.selected} line${r.selected === 1 ? "" : "s"} picked.`); }));
+    if (w.canRebuild) mk("Rebuild", "Make it again from the lines it was made from, after they changed", (x) => busy(x, async () => { const r = await run("rebuild", { id: w.id }); status(r.failed.length ? r.failed.join("\n") : `${w.name} made again.`, r.failed.length > 0); await refreshList(); }));
+    mk("Delete", "Take this wireframe's sketches out of the document", (x) => {
+      if (x.dataset.sure !== "1") { x.dataset.sure = "1"; x.textContent = "Really delete?"; setTimeout(() => { x.dataset.sure = ""; x.textContent = "Delete"; }, 4000); return; }
+      busy(x, async () => { await run("remove", { id: w.id }); status(`${w.name} deleted.`); await refreshList(); });
+    });
+    row.append(head, btns); box.append(row);
+  }
+  remeasure();
+}
+
+// ---- frames from sizes: the fields come from the plugin's own list of shapes
+let shapes = [], shapeVals = {};
+const sid = (k) => `sf-${k}`;
+function showShape() {
+  const sh = shapes.find((q) => q.type === $("stype").value); if (!sh) return;
+  const v = shapeVals[sh.type] || {}, box = $("sfields"); box.textContent = "";
+  for (const f of sh.fields) { const row = document.createElement("pc-row"); row.setAttribute("label", f.label); const n = document.createElement("input"); n.type = "number"; n.id = sid(f.id); n.value = v[f.id] != null ? v[f.id] : f.def; if (f.tip) { row.title = f.tip; n.title = f.tip; } row.append(n); box.append(row); }
+  for (const s of sh.selects) { const row = document.createElement("pc-row"); row.setAttribute("label", s.label); const el = document.createElement("select"); el.id = sid(s.id); for (const [val2, text] of s.options) { const o = document.createElement("option"); o.value = val2; o.textContent = text; el.append(o); } if (v[s.id]) el.value = v[s.id]; if (s.tip) { row.title = s.tip; el.title = s.tip; }
+    if (s.sets) { // a list of usual values for a field: picking one fills the field in; typing in the field shows which one it is, if any
+      const fld = $(sid(s.sets)), show = () => { const hit = s.options.find(([val3]) => val3 !== "" && Number(val3) === Number(fld.value)); el.value = hit ? hit[0] : ""; };
+      el.addEventListener("change", () => { if (el.value !== "") fld.value = el.value; });
+      if (fld) { fld.addEventListener("input", show); show(); }
+    }
+    row.append(el); box.append(row); }
+  for (const c of sh.checks) { const lab = document.createElement("label"); lab.className = "chk"; const el = document.createElement("input"); el.type = "checkbox"; el.id = sid(c.id); el.checked = v[c.id] != null ? !!v[c.id] : !!c.def; lab.append(el, document.createTextNode(` ${c.label}`)); box.append(lab); }
+  $("sum-shape").textContent = sh.name;
+  remeasure();
+}
+function shapeArgs() {
+  const sh = shapes.find((q) => q.type === $("stype").value), o = { type: sh.type };
+  for (const f of sh.fields) o[f.id] = Number($(sid(f.id)).value);
+  for (const s of sh.selects) if (!s.sets) o[s.id] = $(sid(s.id)).value;
+  for (const c of sh.checks) o[c.id] = $(sid(c.id)).checked;
+  shapeVals[sh.type] = { ...o };
+  return o;
+}
+
+const KEEP = ["rh", "jfd", "jtd", "sat", "ax", "ay", "az", "bx", "by", "bz", "bleg", "dcount", "rx", "ry", "rz", "rcount", "mat"], KEEPSEL = ["jfrom", "jto", "splane", "mplane", "stype", "rcross"], KEEPCHK = ["routline", "psketch", "shapeBuild"];
+async function save() {
+  const s = { shapeVals };
+  for (const id of KEEP) s[id] = val(id);
+  for (const id of KEEPSEL) s[id] = $(id).value;
+  for (const id of KEEPCHK) s[id] = $(id).checked;
+  await physcad.storage.set("linesPanel", s);
+}
+const after = async (r) => { made(r); await save(); await refreshList(); };
+const go = (id, fn) => $(id).addEventListener("click", () => busy($(id), fn));
+
+go("shapeGo", async () => {
+  const r = await run("shape", shapeArgs()); await after(r);
+  if (r.note) status(`${$("status").textContent}\n${r.note}`);
+  if ($("shapeBuild").checked) { setTab("members", true); await buildPicked(); } // its lines are picked: members on them at once
+});
+go("raiseGo", async () => after(await run("raise", { height: val("rh"), outline: $("routline").checked, cross: $("rcross").value })));
+go("joinGo", async () => after(await run("connect", joinArgs())));
+go("braceGo", async () => after(await run("brace", { leg: val("bleg") })));
+go("braceAll", async () => after(await run("brace", { leg: val("bleg"), all: true })));
+go("divideGo", async () => after(await run("divide", { count: val("dcount") })));
+go("repeatGo", async () => after(await run("repeat", { step: [val("rx"), val("ry"), val("rz")], count: val("rcount") })));
+go("mirrorGo", async () => after(await run("mirror", { plane: $("mplane").value, at: val("mat") })));
+go("lineGo", async () => after(await run("line", { a: [val("ax"), val("ay"), val("az")], b: [val("bx"), val("by"), val("bz")] })));
+go("sketchGo", async () => { const r = await run("sketchAt", { plane: $("splane").value, at: val("sat") }); await save(); status(`A sketch on ${r.plane} at ${r.at} is open: draw, then finish it.`); });
+go("planeGo", async () => { const r = await run("plane3", { sketch: $("psketch").checked }); await save(); status(`Plane made through ${r.points.map((p) => p.join(", ")).join(" / ")}.${r.sketch ? " A sketch on it is open." : ""}`); });
+go("checkGo", async () => { const r = await run("check"); $("checkOut").textContent = r.problems.length ? `${r.problems.join("\n")}\n(the lines concerned are picked)` : `${r.lines} line${r.lines === 1 ? "" : "s"} looked at: nothing wrong. ${r.freeEnds} free end${r.freeEnds === 1 ? "" : "s"} (feet, open ends).`; status(""); });
+go("splitGo", async () => { const r = await run("split"); $("checkOut").textContent = r.cuts ? `${r.cuts} line${r.cuts === 1 ? "" : "s"} cut at a joint.` : "No line ends in the middle of another: nothing to cut."; status(""); });
+go("pickAll", async () => { const r = await run("select", {}); status(`${r.selected} line${r.selected === 1 ? "" : "s"} of ${r.wireframes} wireframe${r.wireframes === 1 ? "" : "s"} picked.`); });
+go("wRebuildAll", async () => { const r = await run("rebuild", {}); status([`${r.rebuilt.length} wireframe${r.rebuilt.length === 1 ? "" : "s"} made again.`, ...r.failed].join("\n"), r.failed.length > 0); await refreshList(); });
+
+async function init() {
+  const s = (await physcad.storage.get("linesPanel")) || {};
+  shapes = (await run("shapes")).shapes; shapeVals = s.shapeVals || {};
+  $("stype").innerHTML = shapes.map((q) => `<option value="${q.type}">${q.name}</option>`).join("");
+  $("stype").addEventListener("change", showShape);
+  for (const id of KEEP) if (typeof s[id] === "number" && isFinite(s[id])) $(id).value = s[id];
+  for (const id of KEEPSEL) if (s[id]) $(id).value = s[id];
+  for (const id of KEEPCHK) if (typeof s[id] === "boolean") $(id).checked = s[id];
+  showShape();
+  for (const id of ["jfrom", "jto", "jfd", "jtd"]) for (const ev of ["change", "input"]) $(id).addEventListener(ev, () => setTimeout(refreshPicked, 0));
+  try { physcad.events.on("documentOpened", () => { refreshList(); }); } catch (e) { /* not in this version */ }
+  await refreshList();
+}
+return { init, refreshPicked };
+})();
+wirePicked = LINES.refreshPicked;
+const initLines = LINES.init;
 
 init().catch((e) => status(e && e.message ? e.message : String(e), true));

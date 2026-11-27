@@ -1,14 +1,23 @@
-# Weldments and Wireframe for PhysCAD
+# Weldments for PhysCAD
 
-Two plugins for the PhysCAD 3D CAD program, made by a metal fabricator for metal fabricators.
-They turn a few sketch lines into a welded frame that can actually be sawn and welded, with the
-cut list and drawings to build it from.
+A plugin for the PhysCAD 3D CAD program, made by a metal fabricator for metal fabricators. It
+turns a few sketch lines into a welded frame that can actually be sawn and welded, with the cut
+list and drawings to build it from.
 
 ![A gate frame with its braces kept inside the frame](docs/gate.png)
 
-## Weldments
+The panel follows the job in three steps:
 
-Builds frame members along sketch lines or straight body edges.
+## 1 Lines
+
+Draws the lines the frame is built on, as ordinary sketches: a table, shelf, gate, trestle, truss
+or stair straight from its sizes, a frame raised from an outline, lines between two picks, corner
+braces, repeats and mirrors, and a reference plane through three points. (This was the separate
+Wireframe plugin up to version 0.4.)
+
+## 2 Members
+
+Builds frame members along those lines, or along any sketch lines or straight body edges.
 
 - **Profiles**: square, rectangular and round tube, angle, flat, round and square bar, IPE, HEA,
   HEB, IPN, UPN, aluminium T-slot. An option adds **US stock**: inch tube, NPS pipe, angle, flat
@@ -18,6 +27,9 @@ Builds frame members along sketch lines or straight body edges.
   tubes can be notched to fit; an optional weld gap.
 - **Plates and parts**: end caps (flush or extended, with holes), gussets, stair brackets, rows
   of holes, castors and levelling feet with matching mounting plates, a DXF of every plate.
+
+## 3 Output
+
 - **Paperwork**: cut list with weights, bars to buy, weld length and cost (CSV), a printable cut
   sheet, PhysCAD drawings with an assembly view and part numbers, and sheets for the plates.
 - **Frame analysis**: a static beam check (deflection, stress, safety factor, buckling).
@@ -25,23 +37,28 @@ Builds frame members along sketch lines or straight body edges.
 
 ![A sheet of plates and parts](docs/plates-sheet.png)
 
-## Wireframe
-
-Draws the lines Weldments builds on, as ordinary sketches: a table, shelf, gate, trestle, truss
-or stair straight from its sizes, uprights raised from an outline, lines between two picks,
-corner braces, repeats and mirrors, and a reference plane through three points.
-
 ## Install
 
-1. Download `weldments.physcadplugin` and `wireframe.physcadplugin` from the [dist](dist) folder
-   (`./package.sh` makes them again from the source folders).
-2. In PhysCAD, open the plugin manager and install each file.
+1. Download `weldments.physcadplugin` from the [dist](dist) folder (`./package.sh` makes it again
+   from the source folder).
+2. In PhysCAD, open the plugin manager and install the file.
+
+**Coming from the separate Wireframe plugin?** Weldments 0.16 has it built in. Wireframes made
+with the old plugin keep their lines, but only the old plugin can rebuild them from their
+outline: its last version (`wireframe.physcadplugin`, 0.5.0, in `dist`) still works for that and
+gets no further changes. Scripts: its commands are now Weldments commands named `wire…`
+(`wireRaise`, `wireShape`, `wireList`, …).
 
 ## Working on the code
 
-Each plugin is one folder: `plugin.json`, `main.js` (the plugin, one file, no imports),
-`panel.html` and `panel.js` (its side panel) and `icon.svg`. PhysCAD can load a folder directly
-as a development plugin, so a change shows after a reload, with no packing step.
+The plugin is the `weldments` folder: `plugin.json`, `main.js` (the plugin, one file, no
+imports), `panel.html` and `panel.js` (its side panel) and `icon.svg`. PhysCAD can load a folder
+directly as a development plugin, so a change shows after a reload, with no packing step.
+(`wireframe` is the frozen last version of the old separate plugin: fix things in `weldments`.)
+
+`main.js` has two parts that keep to themselves: LINES (in a scope of its own, commands named
+`wire…`, storage keys `lines.…`) and MEMBERS (everything else). The panel has the same split:
+the Lines step's code is in its own scope at the end of `panel.js`.
 
 Inside `main.js` all lengths are mm, angles degrees and weights kg; the inches switch only
 changes how things are written out. The joint logic is the pure function `planFrame`, which can

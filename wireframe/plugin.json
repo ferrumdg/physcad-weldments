@@ -1,12 +1,24 @@
 {
   "id": "com.ferrum.wireframe",
   "name": "Wireframe",
-  "version": "0.4.3",
+  "version": "0.5.0",
   "author": "Ferrum",
-  "description": "3D wireframes out of ordinary sketches: raise a frame from an outline, join two picks with a line, a table from its sizes, a line by its coordinates. It works out the planes and makes the sketches itself, with no construction planes.",
+  "description": "Now part of Weldments (its Lines step) and no longer updated. This last version still works, so wireframes made with it can be rebuilt.",
   "apiVersion": 1,
   "main": "main.js",
   "icon": "icon.svg",
-  "permissions": ["model.read", "model.write", "view", "ui"],
-  "ui": [{ "id": "panel", "title": "Wireframe", "html": "panel.html", "place": "right" }]
+  "permissions": [
+    "model.read",
+    "model.write",
+    "view",
+    "ui"
+  ],
+  "ui": [
+    {
+      "id": "panel",
+      "title": "Wireframe",
+      "html": "panel.html",
+      "place": "right"
+    }
+  ]
 }

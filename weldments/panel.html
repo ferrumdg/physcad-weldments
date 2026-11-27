@@ -1,12 +1,12 @@
 <!doctype html>
 <html>
 <head><style>
+<head><style>
   .hint { margin: 2px 12px 6px; }
   select option { background-color: var(--optbg, #23262b); color: var(--opttext, #e6e7ea); }
   h3 { margin-top: 10px; }
   .chk { display: flex; align-items: center; gap: 6px; padding: 3px 12px; }
   .chk input { width: auto; height: auto; }
-  #status { margin: 6px 12px; white-space: pre-wrap; }
   #status.err { color: var(--error); }
   table { border-collapse: collapse; margin: 6px 12px; font-size: 11px; width: calc(100% - 24px); }
   th, td { text-align: left; padding: 2px 4px; border-bottom: 1px solid var(--divider); }
@@ -26,22 +26,129 @@
   .frame { margin: 4px 12px; padding: 5px 0 6px; border-bottom: 1px solid var(--divider); }
   .frame b { font-weight: 600; }
   .frame .btns { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
-  .frame .btns button { flex: 0 0 auto; height: 22px; padding: 0 8px; }
+  .frame .btns button { flex: 0 0 auto; height: 22px; padding: 0 7px; }
+  .xyz { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
+  .mono { font-family: var(--mono, monospace); font-size: 11px; }
+  /* the three steps of the job, always in view above the part that scrolls */
+  #tabs { display: flex; margin: 0 12px 6px; border: 1px solid var(--divider); border-radius: 6px; overflow: hidden; }
+  #tabs button { flex: 1 1 0; height: 26px; padding: 0 4px; border: 0; border-radius: 0; background: transparent; color: var(--text-dim); cursor: pointer; white-space: nowrap; }
+  #tabs button + button { border-left: 1px solid var(--divider); }
+  #tabs button:hover { color: var(--text); }
+  #tabs button.on { background: var(--accent, #3b82f6); color: #fff; font-weight: 600; }
+  #tabs button .n { opacity: 0.7; margin-right: 3px; }
+  body.folded #tabs, body.folded #top { display: none; }
+  .tab { display: none; }
+  .tab.on { display: block; }
+  #picked { margin: 0 12px 4px; }
+  #status { margin: 0 12px 6px; padding: 5px 8px; white-space: pre-wrap; border-left: 2px solid var(--accent, #3b82f6); background: rgba(127, 127, 127, 0.12); border-radius: 0 4px 4px 0; }
+  #status:empty { display: none; }
+  #status.err { border-left-color: var(--error); }
+  .next { margin: 6px 12px 8px; }
+  .next button { width: 100%; }
+  .actions.three button { flex: 1 1 0; padding: 0 4px; min-width: 0; }
+  /* choices in a row stay in one row: each as wide as its word needs */
+  pc-segmented { flex-wrap: nowrap !important; }
+  pc-segmented button { flex: 1 1 auto !important; min-width: 0 !important; padding: 0 4px !important; }
+  .settings { border-top: 1px solid var(--divider); margin-top: 6px; padding-top: 4px; }
 </style></head>
 <body>
 <div id="foldbar" title="Click to fold this panel down to this line, or to open it again"></div>
+<div id="tabs" title="The three steps: draw the lines, put members on them, get the lists and drawings">
+  <button data-tab="lines" title="Make the wireframe: the lines the members are built on"><span class="n">1</span>Lines</button>
+  <button data-tab="members" title="Choose the profile and joints, build the members, add plates and holes"><span class="n">2</span>Members</button>
+  <button data-tab="output" title="Cut list, cut sheet, drawings and the analysis"><span class="n">3</span>Output</button>
+</div>
+<div id="top">
+  <p class="hint note" id="picked"></p>
+  <p id="status" class="note"></p>
+</div>
 <div id="scroll">
-  <p class="hint note" id="picked">Pick sketch lines, a sketch or straight body edges.</p>
-
-  <details class="sec" id="sec-quick"><summary>Table from sizes</summary>
-  <p class="hint note">Makes the table's lines as sketches and builds the members on them with the settings below. Edit the sketches and press Rebuild to change it.</p>
-  <pc-row label="Width (X)"><pc-number id="qw" kind="length" value="1200" min="1"></pc-number></pc-row>
-  <pc-row label="Depth (Y)"><pc-number id="qd" kind="length" value="800" min="1"></pc-number></pc-row>
-  <pc-row label="Height"><pc-number id="qh" kind="length" value="750" min="1"></pc-number></pc-row>
-  <pc-row label="Lower rails"><select id="qrails"><option value="none">None</option><option value="short">Short sides</option><option value="long">Long sides</option><option value="all">All round</option></select></pc-row>
-  <pc-row label="Rail height"><pc-number id="qrail" kind="length" value="150" min="1"></pc-number></pc-row>
-  <div class="actions"><button class="primary" id="quickGo">Build table</button></div>
+<div class="tab" id="tab-lines">
+  <details class="sec" id="sec-shape" open><summary>Frame from sizes <span class="sum" id="sum-shape"></span></summary>
+  <pc-row label="Shape"><select id="stype"></select></pc-row>
+  <div id="sfields"></div>
+  <p class="hint note">Stands on Z = 0 with a corner on the origin. The lines are the middle (or one side) of the members to come.</p>
+  <label class="chk" title="Builds the members on the new lines at once, with the profile, joints and placement set under Members"><input type="checkbox" id="shapeBuild"> Put members on it straight away</label>
+  <div class="actions"><button class="primary" id="shapeGo">Make frame</button></div>
   </details>
+
+  <details class="sec" id="sec-raise"><summary>Raise from an outline</summary>
+  <p class="hint note">Pick a sketch (or lines of it): its corners get a line across, square to the sketch.</p>
+  <pc-row label="Height"><pc-number id="rh" kind="length" value="-700" title="Minus goes down (the other way from the sketch's plus side)"></pc-number></pc-row>
+  <pc-row label="Lines across">
+    <select id="rcross" title="Where a line joins the outline to its copy. Level lines only: the rails of a frame get them, the kinks and feet of legs drawn in the outline don't">
+      <option value="all">At every corner</option><option value="level">Only at level lines (not at kinks and feet)</option><option value="none">None</option>
+    </select>
+  </pc-row>
+  <label class="chk"><input type="checkbox" id="routline" checked> The outline again at the far end</label>
+  <div class="actions"><button class="primary" id="raiseGo">Raise</button></div>
+  </details>
+
+  <details class="sec" id="sec-join"><summary>Join two picks</summary>
+  <p class="hint note">Pick two lines, straight edges or body corners; a line is drawn between them.</p>
+  <pc-row label="On the first">
+    <select id="jfrom"><option value="mid">Middle</option><option value="start">Start</option><option value="end">End</option><option value="fromStart">From start</option><option value="fromEnd">From end</option></select>
+  </pc-row>
+  <pc-row label="Distance" id="row-jfd"><pc-number id="jfd" kind="length" value="300" min="0"></pc-number></pc-row>
+  <pc-row label="On the second">
+    <select id="jto"><option value="mid">Middle</option><option value="start">Start</option><option value="end">End</option><option value="fromStart">From start</option><option value="fromEnd">From end</option></select>
+  </pc-row>
+  <pc-row label="Distance" id="row-jtd"><pc-number id="jtd" kind="length" value="300" min="0"></pc-number></pc-row>
+  <p class="hint note mono" id="jprev"></p>
+  <div class="actions"><button class="primary" id="joinGo">Join</button></div>
+  </details>
+
+  <details class="sec" id="sec-brace"><summary>Brace corners</summary>
+  <pc-row label="Leg"><pc-number id="bleg" kind="length" value="150" min="1" title="How far from the corner the brace starts, along each line"></pc-number></pc-row>
+  <div class="actions"><button id="braceAll" title="Pick a frame's lines: every corner between an upright and a rail gets a brace">Every corner of the picked lines</button><button class="primary" id="braceGo" title="Pick the two lines that make the corner">Brace this corner</button></div>
+  </details>
+
+  <details class="sec" id="sec-copy"><summary>In between, repeat, mirror</summary>
+  <p class="hint note">Pick two lines for lines in between; pick any lines to repeat or mirror them.</p>
+  <pc-row label="In between"><pc-number id="dcount" kind="number" value="3" min="1" step="1"></pc-number></pc-row>
+  <div class="actions"><button class="primary" id="divideGo">Lines in between</button></div>
+  <pc-row label="Step X Y Z"><div class="xyz"><input type="number" id="rx" value="0"><input type="number" id="ry" value="0"><input type="number" id="rz" value="300"></div></pc-row>
+  <pc-row label="Copies"><pc-number id="rcount" kind="number" value="1" min="1" step="1"></pc-number></pc-row>
+  <div class="actions"><button class="primary" id="repeatGo">Repeat</button></div>
+  <pc-row label="Mirror across">
+    <select id="mplane"><option value="YZ">Side (YZ), at X</option><option value="XZ">Front (XZ), at Y</option><option value="XY">Flat (XY), at Z</option></select>
+  </pc-row>
+  <pc-row label="At"><pc-number id="mat" kind="length" value="0"></pc-number></pc-row>
+  <div class="actions"><button class="primary" id="mirrorGo">Mirror</button></div>
+  </details>
+
+  <details class="sec" id="sec-line"><summary>Line by numbers</summary>
+  <pc-row label="From X Y Z"><div class="xyz"><input type="number" id="ax" value="0"><input type="number" id="ay" value="0"><input type="number" id="az" value="0"></div></pc-row>
+  <pc-row label="To X Y Z"><div class="xyz"><input type="number" id="bx" value="0"><input type="number" id="by" value="0"><input type="number" id="bz" value="500"></div></pc-row>
+  <div class="actions"><button class="primary" id="lineGo">Add line</button></div>
+  </details>
+
+  <details class="sec" id="sec-sketch"><summary>Sketches and planes</summary>
+  <p class="hint note">An empty sketch on a plane moved along its axis, opened for drawing. No offset plane is needed.</p>
+  <pc-row label="Plane">
+    <select id="splane"><option value="XY">Flat (XY), at Z</option><option value="XZ">Front (XZ), at Y</option><option value="YZ">Side (YZ), at X</option></select>
+  </pc-row>
+  <pc-row label="At"><pc-number id="sat" kind="length" value="750"></pc-number></pc-row>
+  <div class="actions"><button class="primary" id="sketchGo">Start sketch</button></div>
+  <p class="hint note">A reference plane through three points: pick three body corners, or lines (their ends count).</p>
+  <label class="chk"><input type="checkbox" id="psketch"> Start a sketch on the new plane</label>
+  <div class="actions"><button class="primary" id="planeGo">Plane through 3 points</button></div>
+  </details>
+
+  <details class="sec" id="sec-check"><summary>Check and tidy</summary>
+  <p class="hint note">Looks at the picked lines, or at every wireframe when nothing is picked.</p>
+  <div class="actions"><button id="splitGo" title="Where a line's end lands in the middle of another line, cut that line there">Cut lines at joints</button><button class="primary" id="checkGo">Check the lines</button></div>
+  <p class="hint note" id="checkOut" style="white-space: pre-wrap"></p>
+  </details>
+
+  <details class="sec" id="sec-wires"><summary>Wireframes in this document <span class="sum" id="sum-wires"></span></summary>
+  <div id="wires"></div>
+  <div class="actions" id="wallrow"><button id="wRebuildAll" title="Make every wireframe that was made from other lines again, oldest first">Rebuild all</button><button id="pickAll" title="Pick the lines of every wireframe, and of the outlines they were raised from">Pick all lines</button></div>
+  <p class="hint note" id="wireshint"></p>
+  </details>
+  <div class="next"><button class="primary" id="toMembers" title="Goes to the Members step; the picked lines are what Build frame works on">Put members on the picked lines →</button></div>
+</div>
+<div class="tab" id="tab-members">
   <details class="sec" id="sec-profile" open><summary>Profile <span class="sum" id="sum-profile"></span></summary>
   <pc-row label="Type"><select id="type"></select></pc-row>
   <pc-row label="Size"><select id="size"></select></pc-row>
@@ -57,7 +164,7 @@
   <label class="chk" title="Adds US stock to the Type list: tube, pipe, angle, flat and bar in inch sizes, W and S beams, C channels, inch T-slot"><input type="checkbox" id="showUS"> Show US (inch) profiles</label>
 
   </details>
-  <details class="sec" id="sec-joints" open><summary>Joints <span class="sum" id="sum-joints"></span></summary>
+  <details class="sec" id="sec-joints"><summary>Joints <span class="sum" id="sum-joints"></span></summary>
   <pc-row label="Corners">
     <pc-segmented id="joint" value="mitre"><button value="mitre">Mitre</button><button value="butt">Butt</button></pc-segmented>
   </pc-row>
@@ -77,7 +184,7 @@
   <p class="hint note">A corner gets one mitre at most, and only where both cuts are plain saw cuts; anything else is butted.</p>
 
   </details>
-  <details class="sec" id="sec-placement" open><summary>Placement <span class="sum" id="sum-placement"></span></summary>
+  <details class="sec" id="sec-placement"><summary>Placement <span class="sum" id="sum-placement"></span></summary>
   <pc-row label="Turn"><pc-number id="rotation" kind="angle" value="0" step="90"></pc-number></pc-row>
   <pc-row label="Across">
     <pc-segmented id="alignX" value="0"><button value="-1">Left</button><button value="0">Centre</button><button value="1">Right</button></pc-segmented>
@@ -90,9 +197,8 @@
   </details>
 
   <div class="actions"><button class="primary" id="build">Build frame</button></div>
-  <p id="status" class="note"></p>
 
-  <details class="sec" id="sec-frames" open><summary>Weldments in this document <span class="sum" id="sum-frames"></span></summary>
+  <details class="sec" id="sec-frames"><summary>Weldments in this document <span class="sum" id="sum-frames"></span></summary>
   <div id="frames"></div>
   <div class="actions" id="allrow"><button id="rebuildAll" title="Build every weldment again from its lines, in the order they were made">Rebuild all</button></div>
   <p class="hint note" id="frameshint">Rebuild a weldment after changing its sketch. Holes or cuts made in its members by hand are lost.</p>
@@ -141,7 +247,7 @@
   <pc-row label="Step height"><pc-number id="bkRiser" kind="length" value="175" min="0" title="A bracket pair every this much down from the top; the lowest step takes what is left. Use the height the stair was drawn with. 0: use the number of steps"></pc-number></pc-row>
   <pc-row label="Steps"><pc-number id="bkSteps" kind="number" value="5" min="2" step="1" title="Only used when the step height is 0: that many equal rises"></pc-number></pc-row>
   <pc-row label="Bracket length"><pc-number id="bkLen" kind="length" value="250" min="5"></pc-number></pc-row>
-  <pc-row label="Angle" id="row-bk"><div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px"><input type="number" id="bkH" value="40" title="Leg up, against the stringer"><input type="number" id="bkW" value="40" title="Leg across, under the tread"><input type="number" id="bkT" value="4" title="Thickness"></div></pc-row>
+  <pc-row label="Angle" id="row-bk"><div class="xyz"><input type="number" id="bkH" value="40" title="Leg up, against the stringer"><input type="number" id="bkW" value="40" title="Leg across, under the tread"><input type="number" id="bkT" value="4" title="Thickness"></div></pc-row>
   <pc-row label="Tread thickness"><pc-number id="bkBoard" kind="length" value="40" min="0" title="The tread's top comes at the step's height"></pc-number></pc-row>
   <div class="actions"><button class="primary" id="bracketGo">Add stair brackets</button></div>
   <p class="hint note">Holes: pick the members to drill. They are drilled again when the weldment is rebuilt.</p>
@@ -156,6 +262,26 @@
   <div class="actions"><button id="holeCross" title="Pick two members: one hole where their lines cross, square to both">One at a crossing</button><button class="primary" id="holeGo">Drill a row</button></div>
   <p id="gStatus" class="note hint"></p>
   </details>
+  <div class="next"><button id="toOutput" title="Goes to the Output step">Cut list and drawings →</button></div>
+</div>
+<div class="tab" id="tab-output">
+  <details class="sec" id="sec-list" open><summary>Cut list <span class="sum" id="sum-list"></span></summary>
+  <div class="actions three">
+    <button class="primary" id="list" title="Work the cut list out and show it below">Show</button><button id="csv" title="Save the cut list as a CSV file, for a spreadsheet">CSV…</button><button id="sheet" title="Save a printable cut sheet (HTML): the cut list with a picture of every piece's ends">Cut sheet…</button>
+  </div>
+  <div id="table"></div>
+  <pc-row label="Bar length"><pc-number id="stock" kind="length" value="6000" min="0" title="The stock length you buy; 0: no bar plan"></pc-number></pc-row>
+  <pc-row label="Saw cut"><pc-number id="kerf" kind="length" value="2" min="0" title="What the saw takes per cut"></pc-number></pc-row>
+  <pc-row label="Price per kg" id="row-price"><div class="xyz"><input type="number" id="prSteel" value="0" title="Steel" step="0.1"><input type="number" id="prStainless" value="0" title="Stainless" step="0.1"><input type="number" id="prAlu" value="0" title="Aluminium" step="0.1"></div></pc-row>
+  <p class="hint note">Prices: steel, stainless, aluminium. 0 leaves the cost out.</p>
+  </details>
+  <details class="sec" id="sec-draw"><summary>Drawings</summary>
+  <p class="hint note">Cut sheets as PhysCAD drawings: every piece with its number, length and saw angles.</p>
+  <pc-row label="Sheet size"><select id="dsize"><option value="A4">A4</option><option value="A3">A3</option></select></pc-row>
+  <label class="chk" title="The first cut sheet gets an isometric view of the whole weldment, every part with its number from the cut list"><input type="checkbox" id="iso" checked> Assembly view with part numbers</label>
+  <label class="chk" title="A weld symbol (fillet, all round) at up to twelve joints of the assembly view"><input type="checkbox" id="weldSym"> Weld symbols at the joints</label>
+  <div class="actions"><button id="partdrawings" title="A three-view drawing of every different piece">One per piece</button><button class="primary" id="drawings" title="A drawing with several pieces per sheet">Cut sheet drawings</button></div>
+  </details>
   <details class="sec" id="sec-fem"><summary>Analysis <span class="sum" id="sum-fem"></span></summary>
   <p class="hint note">How far the frame bends and how hard each member works, under its loads. The feet (free ends pointing down) hold it.</p>
   <pc-row label="Feet"><select id="femFeet" title="Fixed: bolted or welded down. Pinned: standing on the floor or on castors"><option value="fixed">Fixed</option><option value="pinned">Pinned</option></select></pc-row>
@@ -165,31 +291,19 @@
   <pc-row label="Placed"><select id="femHow" title="Spread: shared out along the picked members by their length. At their middles: shared equally between the picked members, each at its middle"><option value="spread">Spread along them</option><option value="middle">At their middles</option></select></pc-row>
   <div class="actions"><button id="femAdd" title="Pick the members that carry it first">Add this load on the picked members</button></div>
   <div id="femLoads"></div>
-  <pc-row label="Yield MPa" id="row-yield"><div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px"><input type="number" id="ySteel" value="235" title="Steel"><input type="number" id="yStainless" value="205" title="Stainless"><input type="number" id="yAlu" value="160" title="Aluminium"></div></pc-row>
+  <pc-row label="Yield MPa" id="row-yield"><div class="xyz"><input type="number" id="ySteel" value="235" title="Steel"><input type="number" id="yStainless" value="205" title="Stainless"><input type="number" id="yAlu" value="160" title="Aluminium"></div></pc-row>
   <div class="actions"><button class="primary" id="femRun">Work it out</button></div>
   <p id="femStatus" class="note hint" style="white-space: pre-wrap"></p>
   <div id="femView" style="margin: 0 12px"></div>
   <div id="femTable"></div>
   </details>
-  <details class="sec" id="sec-list" open><summary>Cut list <span class="sum" id="sum-list"></span></summary>
-  <div class="actions">
-    <button id="list">Show</button><button id="csv">Save CSV…</button><button id="sheet">Save cut sheet…</button>
-  </div>
-  <div class="actions">
-    <select id="dsize" title="Sheet size"><option value="A4">A4</option><option value="A3">A3</option></select><button id="drawings" title="A drawing with several pieces per sheet">Cut sheet drawing</button><button id="partdrawings" title="A three-view drawing of every different piece">One per piece</button>
-  </div>
-  <label class="chk" title="The first cut sheet gets an isometric view of the whole weldment, every part with its number from the cut list"><input type="checkbox" id="iso" checked> Assembly view with part numbers</label>
-  <label class="chk" title="A weld symbol (fillet, all round) at up to twelve joints of the assembly view"><input type="checkbox" id="weldSym"> Weld symbols at the joints</label>
-  <pc-row label="Bar length"><pc-number id="stock" kind="length" value="6000" min="0" title="The stock length you buy; 0: no bar plan"></pc-number></pc-row>
-  <pc-row label="Saw cut"><pc-number id="kerf" kind="length" value="2" min="0" title="What the saw takes per cut"></pc-number></pc-row>
-  <pc-row label="Price per kg" id="row-price"><div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px"><input type="number" id="prSteel" value="0" title="Steel" step="0.1"><input type="number" id="prStainless" value="0" title="Stainless" step="0.1"><input type="number" id="prAlu" value="0" title="Aluminium" step="0.1"></div></pc-row>
-  <p class="hint note">Prices: steel, stainless, aluminium. 0 leaves the cost out.</p>
-  <div id="table"></div>
-  </details>
-  <label class="chk" style="border-top: 1px solid var(--divider); padding-top: 6px; margin-top: 4px;" title="Names, cut lists, sheets, drawings and plate DXFs are written in inches and pounds. The model is not changed; the length boxes follow the document's own units (File, Document Units). Weldments already built keep their names until they are rebuilt"><input type="checkbox" id="inch"> Inches and pounds (US units)</label>
-  <label class="chk" title="Opening a section closes the others"><input type="checkbox" id="oneOpen" checked> Only one section open at a time</label>
-  <p class="hint note" id="about" style="border-top: 1px solid var(--divider); padding-top: 6px; margin-top: 6px; opacity: 0.8"></p>
 </div>
-  <script src="panel.js"></script>
+  <div class="settings">
+  <label class="chk" title="Names, cut lists, sheets, drawings and plate DXFs are written in inches and pounds. The model is not changed; the length boxes follow the document's own units (File, Document Units). Weldments already built keep their names until they are rebuilt"><input type="checkbox" id="inch"> Inches and pounds (US units)</label>
+  <label class="chk" title="Opening a section closes the others on the same step"><input type="checkbox" id="oneOpen" checked> Only one section open at a time</label>
+  <p class="hint note" id="about" style="border-top: 1px solid var(--divider); padding-top: 6px; margin-top: 6px; opacity: 0.8"></p>
+  </div>
+</div>
+<script src="panel.js"></script>
 </body>
 </html>
