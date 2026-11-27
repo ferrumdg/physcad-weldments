@@ -45,8 +45,8 @@ Builds frame members along those lines, or along any sketch lines or straight bo
 
 **Coming from the separate Wireframe plugin?** Weldments 0.16 has it built in. Wireframes made
 with the old plugin keep their lines, but only the old plugin can rebuild them from their
-outline: its last version (`wireframe.physcadplugin`, 0.5.0, in `dist`) still works for that and
-gets no further changes. Scripts: its commands are now Weldments commands named `wire…`
+outline: its last version (0.5.0, in the [deprecated](deprecated) folder) still works for that
+and gets no further changes. Scripts: its commands are now Weldments commands named `wire…`
 (`wireRaise`, `wireShape`, `wireList`, …).
 
 ## Working on the code
@@ -54,7 +54,8 @@ gets no further changes. Scripts: its commands are now Weldments commands named 
 The plugin is the `weldments` folder: `plugin.json`, `main.js` (the plugin, one file, no
 imports), `panel.html` and `panel.js` (its side panel) and `icon.svg`. PhysCAD can load a folder
 directly as a development plugin, so a change shows after a reload, with no packing step.
-(`wireframe` is the frozen last version of the old separate plugin: fix things in `weldments`.)
+(`deprecated/wireframe` is the frozen last version of the old separate plugin: fix things in
+`weldments`.)
 
 `main.js` has two parts that keep to themselves: LINES (in a scope of its own, commands named
 `wire…`, storage keys `lines.…`) and MEMBERS (everything else). The panel has the same split:

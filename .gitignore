@@ -1,7 +1,7 @@
-# Only the two plugins, the docs and the project files are published.
+# Only the plugin, the docs, the old Wireframe (deprecated/) and the project files are published.
 /*
 !/weldments/
-!/wireframe/
+!/deprecated/
 !/docs/
 !/dist/
 !/README.md
