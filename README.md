@@ -6,6 +6,8 @@ list and drawings to build it from.
 
 ![A gate frame with its braces kept inside the frame](docs/gate.png)
 
+**User manual:** [Weldments-Manual-v1.0.pdf](docs/Weldments-Manual-v1.0.pdf) (PDF, 10 pages).
+
 The panel follows the job in three steps:
 
 ## 1 Lines
