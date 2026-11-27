@@ -418,16 +418,28 @@ function drawFrame(a) {
   const iso = (P) => [(P[0] + P[1]) / Math.SQRT2, -(Math.sqrt(2 / 3) * P[2] + (P[1] - P[0]) / Math.sqrt(6))];
   const all = a.segs.flatMap((s) => [s.a, s.b]), size = Math.max(...[0, 1, 2].map((k) => Math.max(...all.map((q) => q[k])) - Math.min(...all.map((q) => q[k]))));
   const ex = a.deflection.mm > 1e-9 ? (0.06 * size) / a.deflection.mm : 1, moved = (P, d) => [P[0] + d[0] * ex, P[1] + d[1] * ex, P[2] + d[2] * ex];
-  const pts = a.segs.flatMap((s) => [iso(s.a), iso(s.b), iso(moved(s.a, s.da)), iso(moved(s.b, s.db))]);
+  // the loads: an arrow the way each pushes, its head on the (bent) member where it acts
+  const ends = a.segs.flatMap((g) => [[g.a, g.da], [g.b, g.db]]), AL = size * 0.13;
+  const arrows = (a.loadAt || []).map((l) => {
+    let best = null; for (const [P, d] of ends) { const q = Math.hypot(P[0] - l.at[0], P[1] - l.at[1], P[2] - l.at[2]); if (!best || q < best.q) best = { q, P, d }; }
+    const tip = best && best.q < size * 0.05 ? moved(best.P, best.d) : l.at, n = Math.hypot(l.F[0], l.F[1], l.F[2]) || 1;
+    return { tip, tail: [tip[0] - (l.F[0] / n) * AL, tip[1] - (l.F[1] / n) * AL, tip[2] - (l.F[2] / n) * AL], kg: n / 9.81, spread: !!l.spread };
+  });
+  const pts = [...a.segs.flatMap((s) => [iso(s.a), iso(s.b), iso(moved(s.a, s.da)), iso(moved(s.b, s.db))]), ...arrows.map((w) => iso(w.tail))];
   const x0 = Math.min(...pts.map((q) => q[0])), x1 = Math.max(...pts.map((q) => q[0])), y0 = Math.min(...pts.map((q) => q[1])), y1 = Math.max(...pts.map((q) => q[1]));
-  const W = 270, pad = 10, k = (W - 2 * pad) / Math.max(x1 - x0, 1), H = Math.round((y1 - y0) * k + 2 * pad);
+  const W = 270, pad = arrows.length ? 16 : 10, k = (W - 2 * pad) / Math.max(x1 - x0, 1), H = Math.round((y1 - y0) * k + 2 * pad);
   const T = (q) => `${(pad + (q[0] - x0) * k).toFixed(1)},${(pad + (q[1] - y0) * k).toFixed(1)}`;
   const col = (u) => { const t = Math.max(0, Math.min(1, u)); return `hsl(${Math.round(125 - 125 * t)}, 75%, 50%)`; }; // green: at ease; red: at its yield strength
   let s = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="100%">`;
   for (const g of a.segs) s += `<polyline points="${T(iso(g.a))} ${T(iso(g.b))}" stroke="#7d8794" stroke-width="1" stroke-dasharray="3 2" fill="none"/>`;
   for (const g of a.segs) s += `<polyline points="${T(iso(moved(g.a, g.da)))} ${T(iso(moved(g.b, g.db)))}" stroke="${col(g.util)}" stroke-width="2.4" stroke-linecap="round" fill="none"/>`;
   for (const f of a.feetAt) { const q = T(iso(f)).split(",").map(Number); s += `<path d="M${q[0]} ${q[1]} l-5 8 h10 z" fill="#7d8794"/>`; }
-  $("femView").innerHTML = `${s}</svg><p class="note" style="margin: 2px 0 6px">Dashed: as built. Solid: bent, shown ${ex >= 10 ? Math.round(ex) : ex.toFixed(1)} times too much. Green is at ease, red is at the yield strength.</p>`;
+  for (const w of arrows) {
+    const [x1, y1] = T(iso(w.tail)).split(",").map(Number), [x2, y2] = T(iso(w.tip)).split(",").map(Number), L = Math.hypot(x2 - x1, y2 - y1) || 1, dx = (x2 - x1) / L, dy = (y2 - y1) / L;
+    const hx = x2 - dx * 7, hy = y2 - dy * 7, label = inch ? `${r3(w.kg * LB, 0)} lb` : `${r3(w.kg, 0)} kg`;
+    s += `<g stroke="currentColor" fill="currentColor"><line x1="${x1}" y1="${y1}" x2="${hx.toFixed(1)}" y2="${hy.toFixed(1)}" stroke-width="1.4"/><path d="M${x2} ${y2} L${(hx - dy * 3).toFixed(1)} ${(hy + dx * 3).toFixed(1)} L${(hx + dy * 3).toFixed(1)} ${(hy - dx * 3).toFixed(1)} z" stroke="none"/><text x="${(x1 + 3).toFixed(1)}" y="${(y1 + (Math.abs(dx) > 0.3 ? -3 : dy > 0 ? 2 : 9)).toFixed(1)}" font-size="8" stroke="none">${label}${w.spread ? " spread" : ""}</text></g>`;
+  }
+  $("femView").innerHTML = `${s}</svg><p class="note" style="margin: 2px 0 6px">Dashed: as built. Solid: bent, shown ${ex >= 10 ? Math.round(ex) : ex.toFixed(1)} times too much. Green is at ease, red is at the yield strength.${arrows.length ? " Arrows: the loads, where they push." : ""}</p>`;
 }
 $("femAdd").addEventListener("click", async () => {
   const b = $("femAdd"); b.disabled = true;
