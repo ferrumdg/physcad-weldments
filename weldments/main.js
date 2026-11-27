@@ -377,8 +377,10 @@ function planFrame(lines, prof, opts) {
   }
   if (prof.type !== "angle") for (const m of members) {
     if (!upright(m)) continue;
-    for (const P of [m.B, m.A]) {
-      const rails = [...members, ...fixed].filter((o) => o !== m && !upright(o) && touches(o, P));
+    const railsAt = (P) => [...members, ...fixed].filter((o) => o !== m && !upright(o) && touches(o, P));
+    // (the end with level rails first: a leg that carries on into a sloped piece is seated under the frame, not on that piece)
+    for (const P of [m.B, m.A].sort((p, q) => (railsAt(q).some((o) => Math.abs(o.a[2]) < 0.02) ? 1 : 0) - (railsAt(p).some((o) => Math.abs(o.a[2]) < 0.02) ? 1 : 0))) {
+      const rails = railsAt(P);
       if (!rails.length) continue;
       // a leaning leg is only seated under rails it will butt against: a frame's corner (two rails) or a rail running on past it; with a single rail's end it is mitred, and stays on its line
       if (Math.abs(m.a[2]) < 0.999 && !(rails.some((o) => len(sub(o.A, P)) > NODE_TOL && len(sub(o.B, P)) > NODE_TOL) || rails.some((o) => Math.abs(dot(o.a, rails[0].a)) < 0.99))) continue;
@@ -397,13 +399,30 @@ function planFrame(lines, prof, opts) {
       }
       setOff(m, [dot(sh, m.x), dot(sh, m.y)]);
       m.led = { by: rails, side: mul(side, 1) }; // which rails placed it, and to which side(s) of its line it was set
+      m.shiftW = lin([0, 0, 0], m.x, m.off[0], m.y, m.off[1]);
       break;
     }
   }
+  // A leg made of several pieces (a stub under the frame, a kink outwards, a splayed foot) is one leg:
+  // the pieces that carry on from a leg that was set under the frame are moved the same way, so
+  // they still meet, and legs that mirror each other come out as mirror images.
+  if (prof.type !== "angle") for (let again = true; again;) {
+    again = false;
+    for (const v of members) {
+      if (!v.shiftW) continue;
+      for (const P of [v.A, v.B]) for (const o of members) {
+        if (o === v || o.shiftW || Math.abs(o.a[2]) < 0.02 || (v.led && v.led.by.includes(o))) continue;
+        if (len(sub(o.A, P)) > NODE_TOL && len(sub(o.B, P)) > NODE_TOL) continue;
+        if (everything.some((q) => q !== o && q !== v && touches(q, P))) continue; // more than the two meet there: a joint, not a kink in a leg
+        setOff(o, [dot(v.shiftW, o.x), dot(v.shiftW, o.y)]);
+        o.shiftW = v.shiftW; o.led = { by: v.led ? v.led.by : [], side: v.led ? v.led.side : horiz(v.shiftW) }; o.chain = true; again = true;
+      }
+    }
+  }
   for (const m of members) {
-    if (upright(m)) continue;
+    if (upright(m) || m.chain) continue;
     for (const P of [m.A, m.B]) {
-      const v = [...members, ...fixed].find((o) => upright(o) && touches(o, P));
+      const v = [...members, ...fixed].find((o) => (upright(o) || o.chain) && touches(o, P));
       if (!v) continue;
       if (v.led && v.led.by.includes(m)) break; // this rail placed the leg: it doesn't follow it back
       const vs = v.led ? v.led.side : horiz(v.offW); // (a leaning leg's own small shift to sit centred isn't a side to follow)
@@ -464,10 +483,12 @@ function planFrame(lines, prof, opts) {
     const frameEnds = n.ends.filter((e) => !e.m.ends[e.k].brace);
     if (frameEnds.length < 2) continue;
     const top = Math.max(...frameEnds.map((e) => cls(e.m)));
+    // a kink in a leg (two pieces, neither level, nothing else there): mitred like any bend, whatever their rank
+    const kink = n.ends.length === 2 && n.ends.every((e) => Math.abs(e.m.a[2]) > 0.02 && !e.m.ends[e.k].brace);
     let best = null;
     for (let i = 0; i < n.ends.length; i++) for (let j = i + 1; j < n.ends.length; j++) {
       const p = n.ends[i], q = n.ends[j], up = p.m.ends[p.k].u, uq = q.m.ends[q.k].u;
-      if (cls(p.m) !== top || cls(q.m) !== top || p.m === q.m || p.m.ends[p.k].brace || q.m.ends[q.k].brace) continue;
+      if ((!kink && (cls(p.m) !== top || cls(q.m) !== top)) || p.m === q.m || p.m.ends[p.k].brace || q.m.ends[q.k].brace) continue;
       if (dot(up, uq) > 0.9987 || mitreAngle(up, uq) > maxM + 0.05) continue;
       // a mitre is only worth it when it is one plain saw cut on both: the two sections must line
       // up (a level cross piece on a sloped bar doesn't: its faces are turned against the bar's)
@@ -481,10 +502,10 @@ function planFrame(lines, prof, opts) {
   }
   // > 0: a outranks b (a runs through, b is trimmed to it); 0: the mitred pair
   const cmp = (n, a, b) => {
-    const c = cls(a) - cls(b);
-    if (c) return c;
     const pa = !!n.pair && n.pair.includes(a), pb = !!n.pair && n.pair.includes(b);
     if (pa && pb) return 0;
+    const c = cls(a) - cls(b);
+    if (c) return c;
     if (pa !== pb) return pa ? 1 : -1;
     return a.L - b.L || b.i - a.i;
   };
