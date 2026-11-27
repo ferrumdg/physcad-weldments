@@ -2799,19 +2799,32 @@ async function loadPoints(p) {
     for (const it of sel) {
       if (!it) continue;
       try {
-        const given = [it.point, it.at, it.position].find((q) => Array.isArray(q) && q.length === 3);
+        const given = [it.point, it.at, it.position, it.p, it.world, it.xyz].find((q) => Array.isArray(q) && q.length === 3 && q.every((v) => typeof v === "number"));
+        const skId = it.sketch || (it.type === "feature" && it.id) || null;
         if (given) spots.push({ P: given, body: it.body || null });
-        else if (it.sketch && (it.entity || (it.type === "entity" && it.id))) {
-          const id = it.entity || it.id;
-          if (!sketches.has(it.sketch)) sketches.set(it.sketch, await cmd("sketch.get", { sketch: it.sketch, kinds: ["point"] }));
-          const sk = sketches.get(it.sketch), e = (sk.entities || []).find((q) => q.id === id && q.kind === "point"), q = e && (e.p || e.at || e.a || e.c);
-          if (q) { const f = sk.frame, yd = cross(f.normal, f.xDir); spots.push({ P: lin(f.origin, f.xDir, q[0], yd, q[1]), body: null }); }
+        else if (skId && !it.region) {
+          // a sketch point however the pick names it; a line's end; or (the whole sketch picked) every point in it
+          const names = [it.entity, it.id, it.point, it.vertex, it.key].filter((q) => typeof q === "string" && q !== skId);
+          if (!sketches.has(skId)) sketches.set(skId, await cmd("sketch.get", { sketch: skId }));
+          const sk = sketches.get(skId), f = sk.frame, yd = cross(f.normal, f.xDir), W = (q) => lin(f.origin, f.xDir, q[0], yd, q[1]);
+          const ents = sk.entities || [], pos = (e) => e && (e.p || e.at || e.c), isPt = (e) => e.kind === "point" && pos(e);
+          let found = 0;
+          for (const nm of names) {
+            const [base, end] = String(nm).split(/[:.#\/]/), e = ents.find((q) => q.id === nm) || ents.find((q) => q.id === base);
+            if (!e) continue;
+            const q = isPt(e) ? pos(e) : e.kind === "line" && end && Array.isArray(e[end]) ? e[end] : null;
+            if (q) { spots.push({ P: W(q), body: null }); found++; }
+          }
+          if (!found && (!names.length || !ents.some((q) => names.includes(q.id)))) for (const e of ents.filter(isPt)) spots.push({ P: W(pos(e)), body: null });
         } else if (it.body && it.face) { const fc = ((await body(it.body)).faces || []).find((q) => q.name === it.face); if (fc && fc.centroid) spots.push({ P: fc.centroid, body: it.body }); }
         else if (it.body && it.edge) { const e = ((await body(it.body)).edges || []).find((q) => q.key === it.edge); if (e && (e.midpoint || e.endpoints)) spots.push({ P: e.midpoint || mul(add(e.endpoints[0], e.endpoints[1]), 0.5), body: it.body }); }
       } catch (x) { /* that pick is left out */ }
     }
   }
-  if (!spots.length) throw new Error("Pick where the load goes first: a sketch point on the member (exactly there), or a face or edge of the member (its middle)");
+  if (!spots.length) {
+    let got = ""; try { const sel = ((await cmd("selection.get")) || {}).selection || []; got = sel.length ? ` (picked now: ${sel.slice(0, 3).map((it) => JSON.stringify(it)).join(" ").slice(0, 220)})` : " (nothing is picked now)"; } catch (x) { /* just the hint */ }
+    throw new Error(`Pick where the load goes first: a sketch point on the member (exactly there), or a face or edge of the member (its middle)${p.point ? "" : got}`);
+  }
   const out = [];
   for (const s of spots) {
     let best = null;
