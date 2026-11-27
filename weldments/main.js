@@ -1033,6 +1033,19 @@ function planFrame(lines, prof, opts) {
         // (a leaning leg's face is longer than its section and has moved along by the time it gets there)
         sh = add(sh, mul(e, Math.max(...prof.outline.map(([px, py]) => { const c = lin([0, 0, 0], m.x, px, m.y, py); return -dot(sub(c, mul(m.a, (c[2] - seat) / m.a[2])), e); }))));
       }
+      // An upright wider than the rail above it (a rectangular tube under a frame of the same tube on
+      // edge) would stick out past the frame's corner: it is set flush with the frame's outer side
+      // there instead, and what is over goes inwards, under the frame.
+      if (m.vertical) for (const o of rails) {
+        const far = (q) => (len(sub(q.A, P)) < NODE_TOL ? q.a : len(sub(q.B, P)) < NODE_TOL ? mul(q.a, -1) : null); // the way a rail that ends here runs off
+        if (!far(o)) continue;
+        const q = rails.find((r) => r !== o && far(r) && Math.abs(dot(r.a, o.a)) < 0.99);
+        if (!q) continue;
+        const out = horiz(mul(far(q), -1)), e0 = sub(out, mul(o.a, dot(out, o.a)));
+        if (len(e0) < 0.3) continue;
+        const e = unit(e0), legOut = Math.max(...prof.outline.map(([px, py]) => dot(add(lin([0, 0, 0], m.x, px, m.y, py), sh), e))), railOut = Math.max(...o.sec.map((c) => dot(c, e)));
+        if (legOut > railOut + 0.01) { sh = sub(sh, mul(e, legOut - railOut)); side = sub(side, e); }
+      }
       setOff(m, [dot(sh, m.x), dot(sh, m.y)]);
       m.led = { by: rails, side: mul(side, 1) }; // which rails placed it, and to which side(s) of its line it was set
       m.shiftW = lin([0, 0, 0], m.x, m.off[0], m.y, m.off[1]);

@@ -68,7 +68,8 @@ function setSeg(id, v) { const el = $(id); el.setAttribute("value", String(v)); 
 // shows, and keeps to that (scrolling inside). Measured again whenever its content or the window changes.
 let cap = 520, roomTimer = 0, lastOuter = 0, room = 0, limit = 4000; // room: how much of the frame shows, when it is cut off (0: all of it shows); limit: the height kept to now
 const outerH = () => { const h = window.outerHeight || (window.screen && window.screen.availHeight) || 900; return h > 200 ? h : 900; };
-const setMax = (v) => { limit = Math.max(160, Math.floor(v)); document.documentElement.style.setProperty("--maxh", `${limit}px`); };
+let manual = 0; // a height set by hand (dragging the grip under the panel): then the panel keeps to that and stops sizing itself
+const setMax = (v) => { limit = Math.max(160, Math.floor(manual || v)); document.documentElement.style.setProperty("--maxh", `${limit}px`); };
 const topOf = () => { const s = $("scroll"); return s ? s.offsetTop : 0; };
 // Lets the panel grow once, to find out how much room there is. Only ever called for something that
 // happened (a section opened or closed, the window changed), never for the panel's own change of
@@ -84,14 +85,27 @@ function watchRoom() {
   // The frame is watched whole: the part of it that shows is the room there is. When it is cut off
   // the panel is made shorter, to fit. When all of it shows it is left as it is (not made taller
   // again: that is what remeasure is for).
-  new IntersectionObserver((es) => {
+  // A measurement only counts when it was taken with the frame as it is now. When the content has
+  // just grown, PhysCAD makes the frame taller a moment later, and a measurement from in between
+  // shows the panel "cut off" at the frame's old height: taking that for the room there is kept
+  // the panel short for good. So: anything measured before the frame last changed size, or while
+  // the frame is still shorter than its content, is thrown away and looked at again.
+  let lastResize = 0, again = 0;
+  window.addEventListener("resize", () => { lastResize = performance.now(); });
+  const el = document.documentElement;
+  const io = new IntersectionObserver((es) => {
     const e = es[es.length - 1], r = e.intersectionRect;
     room = e.intersectionRatio > 0.995 || !(r.height > 60) ? 0 : r.height;
     if (!room) return;
+    if (e.time <= lastResize + 1 || el.scrollHeight > window.innerHeight + 4) {
+      room = 0; clearTimeout(again); again = setTimeout(() => { io.unobserve(el); io.observe(el); }, 150);
+      return;
+    }
     clearTimeout(roomTimer);
-    const v = room - topOf() - 34;
+    const v = room - topOf() - 44;
     if (v < limit - 2) setMax(v);
-  }, { threshold: Array.from({ length: 401 }, (_, i) => i / 400) }).observe(document.documentElement);
+  }, { threshold: Array.from({ length: 401 }, (_, i) => i / 400) });
+  io.observe(el);
   for (const d of document.querySelectorAll("details.sec")) d.addEventListener("toggle", () => {
     if (d.open && $("oneOpen").checked) for (const o of d.closest(".tab").querySelectorAll("details.sec")) if (o !== d) o.open = false; // opening one closes the rest (of its step)
     remeasure();
@@ -131,6 +145,21 @@ async function refreshPicked() {
   } catch (e) { /* nothing picked */ }
 }
 
+// The grip under the panel: drag it to set the panel's height by hand, double-click it to let the
+// panel size itself again.
+async function watchGrip() {
+  const g = $("grip"), sc = $("scroll");
+  const show = () => { g.classList.toggle("set", !!manual); g.title = manual ? "The height is set by hand: drag to change it, double-click to let the panel size itself again" : "Drag to set the panel's height yourself"; };
+  manual = Number(await physcad.storage.get("panelH")) || 0;
+  if (manual) setMax(manual);
+  show();
+  let from = null;
+  g.addEventListener("pointerdown", (e) => { from = { y: e.screenY, h: sc.clientHeight }; try { g.setPointerCapture(e.pointerId); } catch (x) { /* dragged without */ } e.preventDefault(); });
+  g.addEventListener("pointermove", (e) => { if (!from) return; const h = from.h + (e.screenY - from.y); if (Math.abs(e.screenY - from.y) < 3 && !from.moved) return; from.moved = true; manual = Math.max(160, Math.min(4000, Math.round(h))); setMax(manual); show(); });
+  const done = () => { if (from && from.moved) physcad.storage.set("panelH", manual); from = null; };
+  g.addEventListener("pointerup", done); g.addEventListener("pointercancel", done);
+  g.addEventListener("dblclick", () => { manual = 0; physcad.storage.set("panelH", 0); show(); remeasure(); });
+}
 // The drop-down lists open in the system's own colours: give their rows the theme's (dark rows for
 // light text, light rows for dark text).
 function listColours() {
@@ -209,6 +238,7 @@ async function init() {
     $("size").value = i < 0 ? "custom" : String(i);
   });
   watchRoom();
+  watchGrip().catch(() => {});
   for (const b of $("tabs").querySelectorAll("button")) b.addEventListener("click", () => setTab(b.dataset.tab));
   $("toMembers").addEventListener("click", () => setTab("members"));
   $("toOutput").addEventListener("click", () => setTab("output"));

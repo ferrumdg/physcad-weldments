@@ -49,6 +49,11 @@
   /* choices in a row stay in one row: each as wide as its word needs */
   pc-segmented { flex-wrap: nowrap !important; }
   pc-segmented button { flex: 1 1 auto !important; min-width: 0 !important; padding: 0 4px !important; }
+  /* under the panel: drag to set its height by hand */
+  #grip { height: 12px; margin: 2px 12px 0; cursor: ns-resize; display: flex; align-items: center; justify-content: center; touch-action: none; user-select: none; }
+  #grip span { width: 44px; height: 3px; border-radius: 2px; background: var(--divider); }
+  #grip:hover span, #grip.set span { background: var(--accent, #3b82f6); }
+  body.folded #grip { display: none; }
   .settings { border-top: 1px solid var(--divider); margin-top: 6px; padding-top: 4px; }
 </style></head>
 <body>
@@ -304,6 +309,7 @@
   <p class="hint note" id="about" style="border-top: 1px solid var(--divider); padding-top: 6px; margin-top: 6px; opacity: 0.8"></p>
   </div>
 </div>
+<div id="grip"><span></span></div>
 <script src="panel.js"></script>
 </body>
 </html>

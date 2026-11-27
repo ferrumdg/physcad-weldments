@@ -1,7 +1,7 @@
 {
   "id": "com.ferrum.weldments",
   "name": "Weldments",
-  "version": "0.16.0",
+  "version": "0.16.1",
   "author": "Ferrum",
   "description": "Welded frames in three steps. Lines: the wireframe as ordinary sketches (a table, shelf, gate or stair from its sizes, raise, join, brace, mirror). Members: standard profiles on those lines or on body edges, with mitred, butted or notched ends, end caps, gussets, holes, castors and feet. Output: cut list with bars to buy, weld length and cost, a cut sheet, drawings, plate DXFs and a frame analysis.",
   "apiVersion": 1,
