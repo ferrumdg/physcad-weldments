@@ -27,6 +27,9 @@ Builds frame members along those lines, or along any sketch lines or straight bo
 - **Joints a saw can cut**: one mitre per corner at most, everything else butted; a saw angle
   limit; braces stay inside the frame with a two-cut point; straight runs stay one bar; round
   tubes can be notched to fit; an optional weld gap.
+- **Turn one member**: a picked member turns about its own line in 90° steps (a beam leg with
+  its web the other way); the weldment is built again with the joints to suit, and the turn
+  survives Rebuild.
 - **Plates and parts**: end caps (flush or extended, with holes), gussets, stair brackets, rows
   of holes, castors and levelling feet with matching mounting plates, a DXF of every plate.
 

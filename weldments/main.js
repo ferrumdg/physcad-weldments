@@ -949,7 +949,7 @@ function planFrame(lines, prof, opts) {
   // members that are already built: new ones are trimmed to them, they stay as they are
   const fixed = (opts.existing || []).map((f) => ({ ...f, fixed: true, no: "existing", L: len(sub(f.B, f.A)), a: unit(sub(f.B, f.A)) }));
   let already = 0;
-  const rot = ((Number(opts.rotation) || 0) * Math.PI) / 180;
+  const rot0 = ((Number(opts.rotation) || 0) * Math.PI) / 180;
   const off = [-(Number(opts.alignX) || 0) * prof.W / 2, -(Number(opts.alignY) || 0) * prof.H / 2];
   const members = [];
   for (const l of orientLines(opts.joinLines === false ? lines : joinInLine(lines))) {
@@ -959,9 +959,11 @@ function planFrame(lines, prof, opts) {
     const vertical = Math.abs(a[2]) > 0.999;
     const ref = vertical ? [0, 1, 0] : [0, 0, 1];
     const y0 = unit(sub(ref, mul(a, dot(ref, a)))), x0 = cross(y0, a);
+    // a member turned on its own (in quarter turns, kept with the weldment by its line)
+    const turn = (((Number((opts.turns || {})[lineKey(A, B)]) || 0) % 4) + 4) % 4, rot = rot0 + (turn * Math.PI) / 2;
     const x = add(mul(x0, Math.cos(rot)), mul(y0, Math.sin(rot)));
     const y = add(mul(x0, -Math.sin(rot)), mul(y0, Math.cos(rot)));
-    const m = { i: members.length, no: members.length + 1, A, B, L, a, x, y, off, vertical, round: prof.type === "chs" || prof.type === "round", R: prof.W / 2 };
+    const m = { i: members.length, no: members.length + 1, A, B, L, a, x, y, off, vertical, turn, rot, round: prof.type === "chs" || prof.type === "round", R: prof.W / 2 };
     m.offW = lin([0, 0, 0], x, off[0], y, off[1]);
     m.sec = prof.outline.map(([px, py]) => lin([0, 0, 0], x, px + off[0], y, py + off[1]));
     m.ends = [{ u: a, P: A }, { u: mul(a, -1), P: B }].map((e) => ({ ...e, cuts: [], ext: 0 }));
@@ -986,8 +988,8 @@ function planFrame(lines, prof, opts) {
       // its corner on the frame's outer corner: on the line when the rails sit to one side of it
       const ax = Math.sign(Number(opts.alignX) || 0);
       m.off = [-ax * prof.W / 2, -ax * prof.H / 2];
-      m.x = add(mul(x0, Math.cos(rot)), mul(y0, Math.sin(rot)));
-      m.y = add(mul(x0, -Math.sin(rot)), mul(y0, Math.cos(rot)));
+      m.x = add(mul(x0, Math.cos(m.rot)), mul(y0, Math.sin(m.rot)));
+      m.y = add(mul(x0, -Math.sin(m.rot)), mul(y0, Math.cos(m.rot)));
       m.offW = lin([0, 0, 0], m.x, m.off[0], m.y, m.off[1]);
       m.sec = prof.outline.map(([px, py]) => lin([0, 0, 0], m.x, px + m.off[0], m.y, py + m.off[1]));
       break;
@@ -1007,8 +1009,8 @@ function planFrame(lines, prof, opts) {
   for (const m of members) {
     if (m.vertical || !upright(m)) continue;
     const y0 = unit(sub([0, 1, 0], mul(m.a, m.a[1]))), x0 = cross(y0, m.a);
-    m.x = add(mul(x0, Math.cos(rot)), mul(y0, Math.sin(rot)));
-    m.y = add(mul(x0, -Math.sin(rot)), mul(y0, Math.cos(rot)));
+    m.x = add(mul(x0, Math.cos(m.rot)), mul(y0, Math.sin(m.rot)));
+    m.y = add(mul(x0, -Math.sin(m.rot)), mul(y0, Math.cos(m.rot)));
     setOff(m, m.off);
   }
   if (prof.type !== "angle") for (const m of members) {
@@ -1068,6 +1070,8 @@ function planFrame(lines, prof, opts) {
         const yk = sub(v.y, mul(o.a, dot(v.y, o.a)));
         if (len(yk) > 0.3) { o.y = unit(yk); o.x = cross(o.y, o.a); }
         else { o.x = unit(sub(v.x, mul(o.a, dot(v.x, o.a)))); o.y = cross(o.a, o.x); }
+        const dq = (((o.turn - v.turn) % 4) + 4) % 4; // (turned on its own against the leg it carries on from)
+        if (dq) { const c = Math.cos((dq * Math.PI) / 2), sn = Math.sin((dq * Math.PI) / 2), ox = o.x, oy = o.y; o.x = add(mul(ox, c), mul(oy, sn)); o.y = add(mul(ox, -sn), mul(oy, c)); }
         setOff(o, [dot(v.shiftW, o.x), dot(v.shiftW, o.y)]);
         o.shiftW = v.shiftW; o.led = { by: v.led ? v.led.by : [], side: v.led ? v.led.side : horiz(v.shiftW) }; o.chain = true; again = true;
       }
@@ -1125,6 +1129,7 @@ function planFrame(lines, prof, opts) {
   const tied = new Map(), isBrace = (m) => { if (!tied.has(m)) tied.set(m, !m.fixed && Math.abs(m.a[2]) > 0.02 && Math.abs(m.a[2]) < 0.999 && [m.A, m.B].every((P) => { const at = everything.filter((q) => q !== m && touches(q, P)); return at.length > 1 || at.some((q) => len(sub(q.A, P)) > NODE_TOL && len(sub(q.B, P)) > NODE_TOL); })); return tied.get(m); }; // each end on a member that carries on, or in a corner of two (a stair's stringer, meeting one cross piece at its end, is not)
   const cls = (m) => (opts.priority === "equal" ? 0 : isBrace(m) ? -1 : (m.vertical ? 1 : 0) ^ (opts.priority === "legs" ? 0 : 1));
   const gap = Math.min(10, Math.max(0, Number(opts.gap) || 0));
+  const notes = [], note = (t) => { if (!notes.includes(t)) notes.push(t); };
   const maxM = Number(opts.maxMitre) > 0 ? Math.min(80, Number(opts.maxMitre)) : 45;
   // the saw angle (from a square cut) a mitre between two members needs
   const mitreAngle = (ua, ub) => 90 - deg(Math.acos(Math.max(-1, Math.min(1, dot(ua, ub))))) / 2;
@@ -1144,6 +1149,8 @@ function planFrame(lines, prof, opts) {
       const p = n.ends[i], q = n.ends[j], up = p.m.ends[p.k].u, uq = q.m.ends[q.k].u;
       if ((!kink && (cls(p.m) !== top || cls(q.m) !== top)) || p.m === q.m || p.m.ends[p.k].brace || q.m.ends[q.k].brace) continue;
       if (dot(up, uq) > 0.9987 || mitreAngle(up, uq) > maxM + 0.05) continue;
+      // one of the two was turned on its own: their sections no longer match across a mitre, so they butt
+      if (p.m.turn !== q.m.turn && dot(up, uq) > -0.9999 && !(p.m.round || (prof.type === "shs" || prof.type === "square"))) { note(`Members ${p.m.no} and ${q.m.no}: one is turned, so they are butted, not mitred`); continue; }
       // a mitre is only worth it when it is one plain saw cut on both: the two sections must line
       // up (a level cross piece on a sloped bar doesn't: its faces are turned against the bar's)
       const nm = unit(sub(up, uq)), plain = (mm) => mm.round || Math.abs(dot(nm, mm.x)) < 1e-4 || Math.abs(dot(nm, mm.y)) < 1e-4;
@@ -1184,7 +1191,10 @@ function planFrame(lines, prof, opts) {
         if (opts.fit && mj.round) { // notched to fit round the other tube
           const Pi = add(n.P, m.offW), Pj = add(n.P, mj.offW), w0 = sub(Pi, Pj), bb = dot(u, mj.a);
           end.cuts.push({ kind: "cope", other: mj.no, tool: mj, R: mj.R + gap, Pj, aj: mj.a, ext: (dot(u, w0) - bb * dot(mj.a, w0)) / (1 - bb * bb), ang: deg(Math.asin(Math.min(1, s))) });
-        } else end.cuts.push({ P: add(n.P, mul(w, support(mj, w) + gap)), n: w, kind: "butt", other: mj.no });
+        } else {
+          end.cuts.push({ P: add(n.P, mul(w, support(mj, w) + gap)), n: w, kind: "butt", other: mj.no });
+          if (mj.turn % 2 && ["ipe", "hea", "heb", "ipn", "upn"].includes(prof.type) && Math.abs(dot(w, mj.x)) > 0.7) note(`Member ${m.no} meets the open side of member ${mj.no} (turned): it is cut to the flange tips, not fitted in to the web`);
+        }
       } else if (c === 0) { // mitre: the plane halfway between the two
         const d = sub(u, uj), s = len(d);
         if (s < 0.05) { warnings.push(`Members ${m.no} and ${mj.no} lie on top of each other`); continue; }
@@ -1258,6 +1268,7 @@ function planFrame(lines, prof, opts) {
     m.key = partKey(prof, m.len, m.ends.map((e) => e.tau));
     if (m.ends.some((e) => e.cope)) m.key += `|${m.ends.map((e) => (e.cope || []).join(",")).sort().join("/")}`;
   }
+  warnings.push(...notes);
   return { members, warnings, already };
 }
 
@@ -1542,6 +1553,7 @@ async function build(p) {
     const old = p.replace ? (await framesOf()).find((f) => f.id === p.replace) : null;
     opts.existing = await existingMembers(doc, old && old.id);
     opts.trims = (old && old.trims) || {};
+    opts.turns = (old && old.turns) || {};
     const plan = planFrame(lines, prof, opts);
     if (plan.already && !plan.members.length) throw new Error("Those lines already have members on them");
     if (ignored) plan.warnings.push(`${ignored} picked item(s) aren't straight lines: left out`);
@@ -1551,7 +1563,7 @@ async function build(p) {
     const mat = MATERIALS[p.material] || ((CATALOG.find((c) => c.type === p.type) || {}).material ? MATERIALS.aluminium : MATERIALS.steel);
     if (old) { await removeGeometry(old); doc = await cmd("document.get"); }
     const saved = {}; for (const k of OPT_KEYS) if (p[k] !== undefined) saved[k] = p[k];
-    job = { trims: opts.trims, replaced: !!old, holes: (old && old.holes) || [], prof, plan, todo, next: 0, feats: [], hide: [], moves: [], moveNext: 0, sides: new Map(), copes: [], copeNext: 0, tools: [], toolSketches: new Map(), toolsMade: false, bodies: [], mat, materialId: mat.id, doc: doc.name, file: doc.file || null, prevComponent: null, name: "", failed: [], src, saved, id: old ? old.id : uid() };
+    job = { trims: opts.trims, turns: opts.turns, replaced: !!old, holes: (old && old.holes) || [], prof, plan, todo, next: 0, feats: [], hide: [], moves: [], moveNext: 0, sides: new Map(), copes: [], copeNext: 0, tools: [], toolSketches: new Map(), toolsMade: false, bodies: [], mat, materialId: mat.id, doc: doc.name, file: doc.file || null, prevComponent: null, name: "", failed: [], src, saved, id: old ? old.id : uid() };
     if (old) job.name = old.name;
     else { const n = ((await physcad.storage.get("count")) || 0) + 1; await physcad.storage.set("count", n); job.name = `Weldment ${n}`; }
     if (p.component !== false) {
@@ -1602,7 +1614,7 @@ async function build(p) {
   const recs = st.bodies.map(({ m, body }) => memberRecord(st.prof, st.mat.name, st.mat.density, m, body));
   const frames = await framesOf();
   if (st.holes.length) { try { await drill(recs, st.holes, st.feats, st.plan.warnings); } catch (x) { st.plan.warnings.push(`Holes: ${x && x.message ? x.message : x}`); } }
-  const rec = { trims: st.trims, holes: st.holes, id: st.id, doc: st.doc, file: st.file, name: st.name, label: st.prof.label, opts: st.saved, src: st.src, group, comp: st.comp || null, feats: st.feats, members: recs };
+  const rec = { trims: st.trims, turns: st.turns, holes: st.holes, id: st.id, doc: st.doc, file: st.file, name: st.name, label: st.prof.label, opts: st.saved, src: st.src, group, comp: st.comp || null, feats: st.feats, members: recs };
   const at = frames.findIndex((f) => f.id === st.id);
   if (at >= 0) frames[at] = rec; else frames.push(rec);
   // records of weldments that are no longer in this document (undone, deleted by hand) are dropped
@@ -1622,7 +1634,7 @@ async function listFrames() {
   const alive = new Set((doc.bodies || []).map((b) => b.id));
   const frames = await liveFrames(doc);
   void alive;
-  return { doc: doc.name, frames: frames.map((f) => ({ id: f.id || null, name: f.name, label: f.label || (f.members[0] && f.members[0].lab) || "", members: f.members.length, canUpdate: !!(f.id && f.src && f.opts), opts: f.opts || null })) };
+  return { doc: doc.name, frames: frames.map((f) => ({ id: f.id || null, name: f.name, label: f.label || (f.members[0] && f.members[0].lab) || "", members: f.members.length, canUpdate: !!(f.id && f.src && f.opts), turned: Object.keys(f.turns || {}).length, opts: f.opts || null })) };
 }
 const frameBy = async (p) => {
   const doc = await cmd("document.get"), frames = await framesOf();
@@ -1740,6 +1752,46 @@ async function rebuildNow(f) {
   let r = await build({ ...f.opts, src: f.src, replace: f.id });
   while (r && r.more) r = await build({ resume: true });
   return r;
+}
+// Turn members on their own line, in quarter turns: the picked members (their bodies), or the
+// members on the picked sketch lines. The turns are kept with the weldment (by the member's line)
+// and it is built again, so the joints are worked out for the new position. reset: true takes
+// them all off again (the picked members' weldments, or the one given by id / name).
+async function turnMembers(p) {
+  const by = p.by === undefined ? 1 : Math.round(Number(p.by) || 0);
+  const frames = await framesOf(), touched = [];
+  const raw = (id) => { const f = frames.find((q) => q.id === id); if (f && (!f.id || !f.src || !f.opts)) throw new Error(`${f.name} was built with an older version of the plugin: delete it and build it again first`); return f; };
+  let ms = [];
+  if (!(p.reset && (p.id || p.name))) {
+    ms = (await pickedMembers({ bodies: p.bodies })).members;
+    if (!ms.length && !p.bodies) { // sketch lines picked: the members built on them
+      let lines = [];
+      try { lines = (await readLines({})).lines; } catch (x) { /* nothing usable picked */ }
+      const doc = await cmd("document.get"), on = (P, A, B) => { const d = sub(B, A), L = len(d), t = dot(sub(P, A), d) / (L * L); return t > -0.001 && t < 1.001 && len(sub(add(A, mul(d, t)), P)) < NODE_TOL; };
+      for (const f of await liveFrames(doc)) for (const r of f.members) if (r.s && lines.some((l) => on(l.A, r.s.v[0], r.s.v[1]) && on(l.B, r.s.v[0], r.s.v[1]))) ms.push({ r, f });
+    }
+  }
+  if (p.reset) {
+    const ids = p.id || p.name ? [(await frameBy(p)).f.id] : [...new Set(ms.map((m) => m.f.id))];
+    if (!ids.length) throw new Error("Pick a member of the weldment first");
+    for (const id of ids) { const f = raw(id); if (f && Object.keys(f.turns || {}).length) { f.turns = {}; touched.push(f); } }
+  } else {
+    if (!ms.length) throw new Error("Pick the member to turn first: its body, or the sketch line it was built on");
+    if (!(by % 4)) return { turned: 0, warnings: [] };
+    for (const { r, f } of ms) {
+      const fr = raw(f.id);
+      if (!fr) continue;
+      fr.turns = fr.turns || {};
+      const k = lineKey(r.s.v[0], r.s.v[1]), q = ((((Number(fr.turns[k]) || 0) + by) % 4) + 4) % 4;
+      if (q) fr.turns[k] = q; else delete fr.turns[k];
+      if (!touched.includes(fr)) touched.push(fr);
+    }
+  }
+  if (!touched.length) return { turned: 0, warnings: [] };
+  await physcad.storage.set("frames", frames);
+  const warnings = [];
+  for (const f of touched) { const r = await rebuildNow(f); warnings.push(...((r && r.warnings) || [])); }
+  return { turned: p.reset ? 0 : ms.length, reset: !!p.reset, weldments: touched.map((f) => f.name), warnings };
 }
 async function membersByKeys(keys) {
   const doc = await cmd("document.get"), want = new Set(keys), out = [];
@@ -2874,6 +2926,7 @@ if (typeof physcad !== "undefined") {
   register({ id: "capRemove", title: "Delete end caps", description: "Delete a set of end caps. id (from capList) or name.", params: obj({ id: S, name: S }), run: (p) => removeCaps(p || {}) });
   register({ id: "capDxf", title: "Save end cap DXF", description: "Save a set of end caps' flat outline with its holes as a DXF (R12, mm) for plasma or laser cutting. id (from capList) or name; text: true answers the DXF as text instead of saving it.", params: obj({ id: S, name: S, text: B }), run: (p) => saveCapDxf(p || {}) });
   register({ id: "frames", title: "Weldments in this document", description: "The weldments built in the open document: id, name, profile, how many members, and the settings each was built with.", run: () => listFrames() });
+  register({ id: "turn", title: "Turn member", description: "Turn members about their own line in quarter turns (a beam's leg with its web the other way), leaving the rest of the weldment as it is. The picked members (or bodies: [ids], or the members on the picked sketch lines); by: quarter turns to add (default 1; 4 is back where it was). The turn is kept with the weldment and survives Rebuild; a member that was turned is butted against its neighbours, not mitred. reset: true takes all turns off the picked members' weldments (or the one given by id / name).", params: obj({ bodies: { type: "array" }, by: N, reset: B, id: S, name: S }), run: (p) => turnMembers(p || {}) });
   register({ id: "remove", title: "Delete weldment", description: "Delete a weldment: its members, their features and its component. id (from frames) or name.", params: obj({ id: S, name: S }), run: (p) => removeFrame(p || {}) });
   register({
     id: "update", title: "Rebuild weldment",
@@ -2887,4 +2940,4 @@ if (typeof physcad !== "undefined") {
   register({ id: "open", title: "Weldments", description: "Open the Weldments panel.", run: () => physcad.ui.openPanel("panel") });
   physcad.ui.addToolbarButton({ command: "open", tip: "Weldments" });
 }
-if (typeof module !== "undefined") module.exports = { wire: WIRE, frac, setInch: (v) => { INCH = !!v; }, sectionProps, beamK, solveFrame, STRUCT, nestBars, addGussets, addHoles, addFeet, quickTable, addCaps, listCaps, removeCaps, saveCapDxf, capDxf, capSpec, CATALOG, makeProfile, planFrame, build, listFrames, removeFrame, updateFrame, axisAngle, envelope, currentList, csvOf, sheetHtml, makeDrawings, rowsOf };
+if (typeof module !== "undefined") module.exports = { wire: WIRE, frac, setInch: (v) => { INCH = !!v; }, sectionProps, beamK, solveFrame, STRUCT, nestBars, addGussets, addHoles, addFeet, quickTable, addCaps, listCaps, removeCaps, saveCapDxf, capDxf, capSpec, CATALOG, makeProfile, planFrame, build, turnMembers, listFrames, removeFrame, updateFrame, axisAngle, envelope, currentList, csvOf, sheetHtml, makeDrawings, rowsOf };

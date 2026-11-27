@@ -292,19 +292,21 @@ async function refreshFrames() {
   try { frames = (await run("frames")).frames || []; } catch (e) { frames = []; }
   const box = $("frames");
   box.textContent = "";
+  $("turnrow").style.display = frames.some((f) => f.canUpdate) ? "" : "none";
   $("allrow").style.display = frames.filter((f) => f.canUpdate).length > 1 ? "" : "none";
   $("frameshint").textContent = frames.length ? "Rebuild a weldment after changing its sketch. Holes or cuts made in its members by hand are lost." : "None yet.";
   for (const f of frames) {
     const row = document.createElement("div"); row.className = "frame";
     const head = document.createElement("div");
     const b = document.createElement("b"); b.textContent = f.name;
-    head.append(b, document.createTextNode(`  ${f.label}, ${f.members} member${f.members === 1 ? "" : "s"}`));
+    head.append(b, document.createTextNode(`  ${f.label}, ${f.members} member${f.members === 1 ? "" : "s"}${f.turned ? `, ${f.turned} turned` : ""}`));
     const btns = document.createElement("div"); btns.className = "btns";
     const mk = (text, tip, fn) => { const x = document.createElement("button"); x.textContent = text; x.title = tip; x.addEventListener("click", () => fn(x)); btns.append(x); return x; };
     if (f.canUpdate) {
       mk("Rebuild", "Build it again from its lines, with the settings it was built with", (x) => busy(x, async () => { const r = await runBuild("update", { id: f.id }); status(r.text, r.bad); await after(); }));
       mk("Apply", "Build it again with the profile, joints and placement set above", (x) => busy(x, async () => { const a = buildArgs(); delete a.component; const r = await runBuild("update", { id: f.id, ...a }); status(r.text, r.bad); await after(); }));
     }
+    if (f.canUpdate && f.turned) mk("Reset turns", "Put the members that were turned on their own back the way the others are", (x) => busy(x, async () => { status("Building…"); const r = await run("turn", { reset: true, id: f.id }); status([`${f.name}: turns taken off.`, ...(r.warnings || [])].join("\n")); await after(); }));
     mk("Delete", "Take its members and everything made for them out of the document", (x) => {
       if (x.dataset.sure !== "1") { x.dataset.sure = "1"; x.textContent = "Really delete?"; setTimeout(() => { x.dataset.sure = ""; x.textContent = "Delete"; }, 4000); return; }
       busy(x, async () => { await run("remove", f.id ? { id: f.id } : { name: f.name }); status(`${f.name} deleted.`); await after(); });
@@ -313,6 +315,12 @@ async function refreshFrames() {
   }
   summaries(); remeasure();
 }
+$("turn").addEventListener("click", () => busy($("turn"), async () => {
+  status("Turning…");
+  const r = await run("turn", {});
+  status([r.turned ? `${r.turned} member${r.turned === 1 ? "" : "s"} turned 90° (${r.weldments.join(", ")} built again).` : "Nothing turned.", ...(r.warnings || [])].join("\n"));
+  await after();
+}));
 $("rebuildAll").addEventListener("click", () => busy($("rebuildAll"), async () => {
   const out = []; let bad = false;
   for (const f of frames.filter((q) => q.canUpdate)) { const r = await runBuild("update", { id: f.id }); out.push(r.text); bad = bad || r.bad; }
