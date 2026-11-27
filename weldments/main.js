@@ -414,6 +414,11 @@ function planFrame(lines, prof, opts) {
         if (o === v || o.shiftW || Math.abs(o.a[2]) < 0.02 || (v.led && v.led.by.includes(o))) continue;
         if (len(sub(o.A, P)) > NODE_TOL && len(sub(o.B, P)) > NODE_TOL) continue;
         if (everything.some((q) => q !== o && q !== v && touches(q, P))) continue; // more than the two meet there: a joint, not a kink in a leg
+        // its section carries on round the kink the way the leg's is turned (a rectangular tube
+        // stays on the same side all the way down), not the way a rail's would be
+        const yk = sub(v.y, mul(o.a, dot(v.y, o.a)));
+        if (len(yk) > 0.3) { o.y = unit(yk); o.x = cross(o.y, o.a); }
+        else { o.x = unit(sub(v.x, mul(o.a, dot(v.x, o.a)))); o.y = cross(o.a, o.x); }
         setOff(o, [dot(v.shiftW, o.x), dot(v.shiftW, o.y)]);
         o.shiftW = v.shiftW; o.led = { by: v.led ? v.led.by : [], side: v.led ? v.led.side : horiz(v.shiftW) }; o.chain = true; again = true;
       }
