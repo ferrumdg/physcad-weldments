@@ -1346,6 +1346,21 @@ async function readLines(p) {
   return { lines, ignored, src };
 }
 
+// Pick every sketch of the open document that has lines to build members on: all but the sketches
+// the plugin made itself (profiles, plates) and suppressed ones. Answers how many were picked.
+async function pickAllSketches() {
+  const doc = await cmd("document.get"), own = new Set();
+  for (const f of [...(await framesOf()), ...(await capsOf())]) if (sameDoc(f, doc)) for (const id of f.feats || []) own.add(id);
+  const items = [];
+  for (const t of doc.timeline || []) {
+    if (t.type !== "sketch" || own.has(t.id) || t.suppressed) continue;
+    try { const sk = await cmd("sketch.get", { sketch: t.id, kinds: ["line"] }); if ((sk.entities || []).some((e) => e.kind === "line" && !e.construction)) items.push({ type: "feature", id: t.id }); } catch (x) { /* left out */ }
+  }
+  if (!items.length) throw new Error("No sketch with lines in this document");
+  await cmd("selection.set", { items });
+  return items.length;
+}
+
 // ---------------------------------------------------------------- building the solids
 // Every member is made lying along Z at the origin, from ONE profile sketch per weldment, its ends
 // trimmed there, and then moved into place: so a weldment leaves one or a few (hidden) sketches in
@@ -3046,7 +3061,7 @@ if (typeof physcad !== "undefined") {
     run: (p) => build(p || {}),
   });
   register({ id: "catalog", title: "Profile catalogue", description: "The built-in profile types and sizes.", run: async () => ({ catalog: CATALOG, materials: Object.entries(MATERIALS).map(([id, m]) => ({ id, name: m.name })) }) });
-  register({ id: "picked", title: "Picked lines", description: "How many usable lines are picked.", run: async () => { const r = await readLines({}); let members = 0; try { members = (await pickedMembers({})).members.length; } catch (e) { /* none */ } return { lines: r.lines.length, ignored: r.ignored, members }; } });
+  register({ id: "picked", title: "Picked lines", description: "How many usable lines are picked. all: true first picks every sketch of the document that has lines to build on (not the plugin's own profile sketches), ready for build.", params: obj({ all: B }), run: async (p) => { let sketches; if (p && p.all) sketches = await pickAllSketches(); const r = await readLines({}); let members = 0; try { members = (await pickedMembers({})).members.length; } catch (e) { /* none */ } return { lines: r.lines.length, ignored: r.ignored, members, ...(sketches === undefined ? {} : { sketches }) }; } });
   register({ id: "cutList", title: "Cut list", description: "The cut list of the weldment members in this document: rows, totals, plates, the weld length (an estimate) and csv. stock (bar length, mm) with kerf (mm per cut) adds which bars to buy and what to cut from each; prices: {steel, stainless, aluminium} per kg adds the cost.", params: obj({ stock: N, kerf: N, prices: { type: "object" } }), run: async (p) => { const l = await currentList(p); return { ...l, csv: csvOf(l) }; } });
   register({
     id: "saveCutList", title: "Save cut list (CSV)", description: "Save the cut list as a CSV file.",

@@ -316,6 +316,11 @@ async function buildPicked() {
   await after();
 }
 $("build").addEventListener("click", () => busy($("build"), buildPicked));
+$("pickSketches").addEventListener("click", () => busy($("pickSketches"), async () => {
+  const r = await run("picked", { all: true });
+  status(`${r.sketches} sketch${r.sketches === 1 ? "" : "es"} picked: ${r.lines} line${r.lines === 1 ? "" : "s"}. Build frame puts members on them.`);
+  await refreshPicked();
+}));
 
 // The weldments already built: rebuild (after the sketch changed), rebuild with the settings above, delete.
 async function refreshFrames() {
