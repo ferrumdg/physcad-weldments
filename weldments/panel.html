@@ -12,6 +12,11 @@
   th, td { text-align: left; padding: 2px 4px; border-bottom: 1px solid var(--divider); }
   td.n, th.n { text-align: right; }
   .actions { flex-wrap: wrap; }
+  #placeView { margin: 2px 12px 4px; }
+  #placeView svg { display: block; width: 100%; max-width: 330px; }
+  #placeView .spot { cursor: pointer; fill: transparent; stroke: currentColor; stroke-opacity: 0.45; }
+  #placeView .spot:hover { fill: currentColor; fill-opacity: 0.35; }
+  #placeView .cap { font-size: 8.5px; fill: currentColor; fill-opacity: 0.7; }
   #foldbar { margin: 0 12px 4px; padding: 2px 0; color: var(--text-dim); cursor: pointer; user-select: none; }
   #foldbar:hover { color: var(--text); }
   body.folded #scroll { display: none; }
@@ -197,7 +202,8 @@
   <pc-row label="Up/down">
     <pc-segmented id="alignY" value="0"><button value="-1">Bottom</button><button value="0">Centre</button><button value="1">Top</button></pc-segmented>
   </pc-row>
-  <p class="hint note">Round a frame's outline, Left is the outside: Left keeps the frame inside the lines, Right puts it outside them.</p>
+  <div id="placeView"></div>
+  <p class="hint note">The dot is the line you drew. Click one of the nine spots: that spot of the section sits on the line. Round a frame's outline, Left is the outside: Left keeps the frame inside the lines, Right puts it outside them.</p>
   <label class="chk"><input type="checkbox" id="component" checked> Put the members in a new component</label>
   </details>
 

@@ -120,6 +120,36 @@ function summaries() {
   $("sum-joints").textContent = `${o.joint}, saw ${o.maxMitre}°${o.gap ? `, gap ${sz(o.gap)}` : ""}${o.fit ? ", notched" : ""}`;
   $("sum-placement").textContent = `${o.rotation ? `turned ${o.rotation}°, ` : ""}${["left", "centre", "right"][o.alignX + 1]} / ${["bottom", "centre", "top"][o.alignY + 1]}`;
   $("sum-frames").textContent = frames.length ? String(frames.length) : "none";
+  drawPlacement(o);
+}
+// Placement as pictures: the section seen along a member, with the line (the dot) on one of nine
+// spots that can be clicked; and a frame seen from above, with where its bars come to lie against
+// the lines it was drawn with.
+function drawPlacement(o) {
+  const box = $("placeView"); if (!box) return;
+  const ax = o.alignX || 0, ay = o.alignY || 0, acc = "var(--accent, #6aa9ff)";
+  let W = Number(o.w) || Number(o.d) || Number(o.h) || 50, H = Number(o.h) || Number(o.d) || Number(o.w) || 50;
+  if (o.type === "shs" || o.type === "chs" || o.type === "round" || o.type === "square") H = W;
+  const k = 46 / Math.max(W, H), w = Math.max(14, W * k), h = Math.max(14, H * k), round = o.type === "chs" || o.type === "round";
+  // the line stays put in the middle of the picture; the section moves (and turns) round it
+  const cx = 62, cy = 54, sx = cx - (ax * w) / 2, sy = cy + (ay * h) / 2; // the section's middle (y runs down on screen)
+  let s = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 250 122">`;
+  s += `<g transform="rotate(${-(Number(o.rotation) || 0)} ${cx} ${cy})">`;
+  s += round ? `<ellipse cx="${sx}" cy="${sy}" rx="${w / 2}" ry="${h / 2}" fill="currentColor" fill-opacity="0.14" stroke="currentColor" stroke-width="1.2"/>` : `<rect x="${sx - w / 2}" y="${sy - h / 2}" width="${w}" height="${h}" rx="2" fill="currentColor" fill-opacity="0.14" stroke="currentColor" stroke-width="1.2"/>`;
+  for (const j of [1, 0, -1]) for (const i of [-1, 0, 1]) {
+    const px = sx + (i * w) / 2, py = sy - (j * h) / 2, on = i === ax && j === ay;
+    s += on ? `<circle cx="${px}" cy="${py}" r="4.2" fill="${acc}"/><path d="M${px - 9} ${py} h18 M${px} ${py - 9} v18" stroke="${acc}" stroke-width="1"/>`
+      : `<circle class="spot" data-x="${i}" data-y="${j}" cx="${px}" cy="${py}" r="4.2"><title>${["Left", "Centre", "Right"][i + 1]} / ${["Bottom", "Centre", "Top"][j + 1]}</title></circle>`;
+  }
+  s += `</g><text class="cap" x="${cx}" y="116" text-anchor="middle">Looking along a member</text>`;
+  // a frame from above: its lines (dashed) and its bars
+  const fx = 148, fy = 22, fw = 80, fh = 56, t = 9, d = (ax * t) / 2 - t / 2; // d: from the line to the bar's outer edge, outwards
+  const outer = [fx - d - t, fy - d - t, fw + 2 * (d + t), fh + 2 * (d + t)], inner = [fx - d, fy - d, fw + 2 * d, fh + 2 * d];
+  s += `<path fill-rule="evenodd" d="M${outer[0]} ${outer[1]} h${outer[2]} v${outer[3]} h${-outer[2]} z M${inner[0]} ${inner[1]} h${inner[2]} v${inner[3]} h${-inner[2]} z" fill="currentColor" fill-opacity="0.14" stroke="currentColor" stroke-width="1.2"/>`;
+  s += `<rect x="${fx}" y="${fy}" width="${fw}" height="${fh}" fill="none" stroke="${acc}" stroke-width="1.2" stroke-dasharray="4 3"/>`;
+  s += `<text class="cap" x="${fx + fw / 2}" y="116" text-anchor="middle">A frame from above: ${ax < 0 ? "inside its lines" : ax > 0 ? "outside its lines" : "centred on its lines"}</text>`;
+  box.innerHTML = `${s}</svg>`;
+  for (const c of box.querySelectorAll(".spot")) c.addEventListener("click", () => { setSeg("alignX", c.dataset.x); setSeg("alignY", c.dataset.y); summaries(); });
 }
 const fold = (ids, open) => { for (const id of ids) $(`sec-${id}`).open = open; };
 
