@@ -1,7 +1,6 @@
 <!doctype html>
 <html>
 <head><style>
-<head><style>
   .hint { margin: 2px 12px 6px; }
   select option { background-color: var(--optbg, #23262b); color: var(--opttext, #e6e7ea); }
   h3 { margin-top: 10px; }
@@ -36,7 +35,7 @@
   .mono { font-family: var(--mono, monospace); font-size: 11px; }
   /* the three steps of the job, always in view above the part that scrolls */
   #tabs { display: flex; margin: 0 12px 6px; border: 1px solid var(--divider); border-radius: 6px; overflow: hidden; }
-  #tabs button { flex: 1 1 0; height: 26px; padding: 0 4px; border: 0; border-radius: 0; background: transparent; color: var(--text-dim); cursor: pointer; white-space: nowrap; }
+  #tabs button { flex: 1 1 auto; height: 26px; padding: 0 4px; border: 0; border-radius: 0; background: transparent; color: var(--text-dim); cursor: pointer; white-space: nowrap; }
   #tabs button + button { border-left: 1px solid var(--divider); }
   #tabs button:hover { color: var(--text); }
   #tabs button.on { background: var(--accent, #3b82f6); color: #fff; font-weight: 600; }
@@ -59,14 +58,23 @@
   #grip span { width: 44px; height: 3px; border-radius: 2px; background: var(--divider); }
   #grip:hover span, #grip.set span { background: var(--accent, #3b82f6); }
   body.folded #grip { display: none; }
-  .settings { border-top: 1px solid var(--divider); margin-top: 6px; padding-top: 4px; }
+  .settings { border-top: 1px solid var(--divider); margin-top: 6px; padding-top: 6px; }
+  h3.sh { margin: 10px 12px 2px; font-size: inherit; font-weight: 600; }
+  #tab-settings h3.sh + * { margin-top: 2px; }
+  /* the weldment to build again: under the part that scrolls, so always in view on the Members step */
+  #bar { display: none; gap: 6px; align-items: center; margin: 0 12px; padding: 6px 0 2px; border-top: 1px solid var(--divider); }
+  #bar.on { display: flex; }
+  #bar select { flex: 1 1 0; min-width: 0; }
+  #bar button { flex: 0 0 auto; padding: 0 10px; }
+  body.folded #bar { display: none; }
 </style></head>
 <body>
 <div id="foldbar" title="Click to fold this panel down to this line, or to open it again"></div>
-<div id="tabs" title="The three steps: draw the lines, put members on them, get the lists and drawings">
+<div id="tabs" title="The three steps: draw the lines, put members on them, get the lists and drawings. Settings: what stays the same from job to job">
   <button data-tab="lines" title="Make the wireframe: the lines the members are built on"><span class="n">1</span>Lines</button>
   <button data-tab="members" title="Choose the profile and joints, build the members, add plates and holes"><span class="n">2</span>Members</button>
   <button data-tab="output" title="Cut list, cut sheet, drawings and the analysis"><span class="n">3</span>Output</button>
+  <button data-tab="settings" title="Units, the saw, bar length, prices, page sizes and where files are saved">Settings</button>
 </div>
 <div id="top">
   <p class="hint note" id="picked"></p>
@@ -171,7 +179,6 @@
     <pc-segmented id="material" value="steel"><button value="steel">Steel</button><button value="stainless">Stainless</button><button value="aluminium">Alu</button></pc-segmented>
   </pc-row>
   <label class="chk"><input type="checkbox" id="radii" checked> Rounded corners</label>
-  <label class="chk" title="Adds US stock to the Type list: tube, pipe, angle, flat and bar in inch sizes, W and S beams, C channels, inch T-slot"><input type="checkbox" id="showUS"> Show US (inch) profiles</label>
 
   </details>
   <details class="sec" id="sec-joints"><summary>Joints <span class="sum" id="sum-joints"></span></summary>
@@ -186,12 +193,11 @@
     </select>
   </pc-row>
 
-  <pc-row label="Saw max"><pc-number id="maxMitre" kind="angle" value="45" min="10" max="80" step="5" title="The steepest cut your saw makes, from square. Corners that need more are butted instead of mitred."></pc-number></pc-row>
   <pc-row label="Weld gap"><pc-number id="gap" kind="length" value="0" min="0" max="10" step="0.5" title="A gap left at every joint, to be filled by the weld. The pieces are cut that much shorter."></pc-number></pc-row>
   <label class="chk" title="Members that butt against a round tube are notched to fit round it"><input type="checkbox" id="fit"> Perfect fit: notch onto round tubes</label>
   <pc-row label="Sloped free ends"><select id="footCut" title="How the free end of a sloped member (a stair stringer's foot, a splayed leg) is cut: level (flat to the floor), plumb (upright) or square to the bar"><option value="level">Level</option><option value="plumb">Plumb</option><option value="none">Square</option></select></pc-row>
   <label class="chk" title="Lines that carry on from each other in a straight line become one bar; what else meets there butts against it"><input type="checkbox" id="joinLines" checked> Lines in a straight row are one member</label>
-  <p class="hint note">A corner gets one mitre at most, and only where both cuts are plain saw cuts; anything else is butted.</p>
+  <p class="hint note">A corner gets one mitre at most, and only where both cuts are plain saw cuts; anything else is butted. The steepest cut your saw makes is under Settings.</p>
 
   </details>
   <details class="sec" id="sec-placement"><summary>Placement <span class="sum" id="sum-placement"></span></summary>
@@ -279,17 +285,14 @@
 <div class="tab" id="tab-output">
   <details class="sec" id="sec-list" open><summary>Cut list <span class="sum" id="sum-list"></span></summary>
   <div class="actions three">
-    <button class="primary" id="list" title="Work the cut list out and show it below">Show</button><button id="csv" title="Save the cut list as a CSV file, for a spreadsheet">CSV…</button><button id="sheet" title="Save a printable cut sheet (HTML): the cut list with a picture of every piece's ends">Cut sheet…</button>
+    <button class="primary" id="list" title="Work the cut list out and show it below; press again to hide it">Show cut list</button><button id="pdf" title="Save the cut list as a PDF: the pieces, the totals, the bar plan, plates and cost. Its page size is under Settings">PDF…</button><button id="sheet" title="Save a printable cut sheet (HTML): the cut list with a picture of every piece's ends">Cut sheet…</button>
   </div>
+  <p class="hint note" id="listNote"></p>
   <div id="table"></div>
-  <pc-row label="Bar length"><pc-number id="stock" kind="length" value="6000" min="0" title="The stock length you buy; 0: no bar plan"></pc-number></pc-row>
-  <pc-row label="Saw cut"><pc-number id="kerf" kind="length" value="2" min="0" title="What the saw takes per cut"></pc-number></pc-row>
-  <pc-row label="Price per kg" id="row-price"><div class="xyz"><input type="number" id="prSteel" value="0" title="Steel" step="0.1"><input type="number" id="prStainless" value="0" title="Stainless" step="0.1"><input type="number" id="prAlu" value="0" title="Aluminium" step="0.1"></div></pc-row>
-  <p class="hint note">Prices: steel, stainless, aluminium. 0 leaves the cost out.</p>
+  <p class="hint note">The bar length for the bar plan, the saw cut and the prices are under Settings.</p>
   </details>
   <details class="sec" id="sec-draw"><summary>Drawings</summary>
-  <p class="hint note">Cut sheets as PhysCAD drawings: every piece with its number, length and saw angles.</p>
-  <pc-row label="Sheet size"><select id="dsize"><option value="A4">A4</option><option value="A3">A3</option></select></pc-row>
+  <p class="hint note">Cut sheets as PhysCAD drawings: every piece with its number, length and saw angles. The sheet size is under Settings.</p>
   <label class="chk" title="The first cut sheet gets an isometric view of the whole weldment, every part with its number from the cut list"><input type="checkbox" id="iso" checked> Assembly view with part numbers</label>
   <label class="chk" title="A weld symbol (fillet, all round) at up to twelve joints of the assembly view"><input type="checkbox" id="weldSym"> Weld symbols at the joints</label>
   <div class="actions"><button id="partdrawings" title="A three-view drawing of every different piece">One per piece</button><button class="primary" id="drawings" title="A drawing with several pieces per sheet">Cut sheet drawings</button></div>
@@ -305,17 +308,40 @@
   <div class="actions"><button id="femAdd" title="Pick the members that carry it first">Add this load on the picked members</button></div>
   <div id="femLoads"></div>
   <pc-row label="Yield MPa" id="row-yield"><div class="xyz"><input type="number" id="ySteel" value="235" title="Steel"><input type="number" id="yStainless" value="205" title="Stainless"><input type="number" id="yAlu" value="160" title="Aluminium"></div></pc-row>
-  <div class="actions three"><button id="femSheet" title="A drawing sheet with the frame from the front and as an isometric, the picture of how it bends with its loads, the results and a table of every member. Its size is the sheet size set under Drawings">Report sheet</button><button id="femPdf" title="Makes the report sheet and saves it as a PDF">Report PDF…</button><button class="primary" id="femRun">Work it out</button></div>
+  <div class="actions three"><button id="femSheet" title="A drawing sheet with the frame from the front and as an isometric, the picture of how it bends with its loads, the results and a table of every member. Its sheet size is under Settings">Report sheet</button><button id="femPdf" title="Makes the report sheet and saves it as a PDF">Report PDF…</button><button class="primary" id="femRun">Work it out</button></div>
   <p id="femStatus" class="note hint" style="white-space: pre-wrap"></p>
   <div id="femView" style="margin: 0 12px"></div>
   <div id="femTable"></div>
   </details>
 </div>
-  <div class="settings">
+<div class="tab" id="tab-settings">
+  <h3 class="sh">Units and profiles</h3>
   <label class="chk" title="Names, cut lists, sheets, drawings and plate DXFs are written in inches and pounds. The model is not changed; the length boxes follow the document's own units (File, Document Units). Weldments already built keep their names until they are rebuilt"><input type="checkbox" id="inch"> Inches and pounds (US units)</label>
+  <label class="chk" title="Adds US stock to the Type list: tube, pipe, angle, flat and bar in inch sizes, W and S beams, C channels, inch T-slot"><input type="checkbox" id="showUS"> Show US (inch) profiles</label>
+  <h3 class="sh">Saw and stock</h3>
+  <pc-row label="Max. mitre angle"><pc-number id="maxMitre" kind="angle" value="45" min="10" max="80" step="5" title="The steepest cut your saw makes, from square. Corners that need more are butted instead of mitred."></pc-number></pc-row>
+  <pc-row label="Saw blade width"><pc-number id="kerf" kind="length" value="2" min="0" title="What the saw takes per cut (the kerf): counted between the pieces of the bar plan"></pc-number></pc-row>
+  <pc-row label="Bar length"><pc-number id="stock" kind="length" value="6000" min="0" title="The stock length you buy; 0: no bar plan"></pc-number></pc-row>
+  <pc-row label="Price per kg" id="row-price"><div class="xyz"><input type="number" id="prSteel" value="0" title="Steel" step="0.1"><input type="number" id="prStainless" value="0" title="Stainless" step="0.1"><input type="number" id="prAlu" value="0" title="Aluminium" step="0.1"></div></pc-row>
+  <p class="hint note">Prices: steel, stainless, aluminium. 0 leaves the cost out.</p>
+  <h3 class="sh">Page sizes</h3>
+  <pc-row label="Cut list PDF"><select id="psize"><option value="A4">A4</option><option value="A3">A3</option><option value="A2">A2</option><option value="ANSI A">Letter (ANSI A)</option><option value="ANSI B">Tabloid (ANSI B)</option></select></pc-row>
+  <pc-row label="Cut sheet drawings"><select id="dsize"><option value="A4">A4</option><option value="A3">A3</option><option value="A2">A2</option><option value="ANSI A">Letter (ANSI A)</option><option value="ANSI B">Tabloid (ANSI B)</option></select></pc-row>
+  <pc-row label="Analysis report"><select id="rsize"><option value="A4">A4</option><option value="A3">A3</option><option value="A2">A2</option><option value="ANSI A">Letter (ANSI A)</option><option value="ANSI B">Tabloid (ANSI B)</option></select></pc-row>
+  <h3 class="sh">Saved files</h3>
+  <p class="hint note" id="folderNow"></p>
+  <div class="actions"><button id="folderAsk" title="Go back to being asked where to save, every time">Ask every time</button><button id="folderPick" title="Choose a folder: the cut list PDF and the cut sheet are then saved straight into it, without a question">Choose a folder…</button></div>
+  <h3 class="sh">This panel</h3>
   <label class="chk" title="Opening a section closes the others on the same step"><input type="checkbox" id="oneOpen" checked> Only one section open at a time</label>
-  <p class="hint note" id="about" style="border-top: 1px solid var(--divider); padding-top: 6px; margin-top: 6px; opacity: 0.8"></p>
+</div>
+  <div class="settings">
+  <p class="hint note" id="about" style="opacity: 0.8"></p>
   </div>
+</div>
+<div id="bar" title="Build a weldment again, wherever the list above is scrolled to">
+  <select id="barFrame" title="Which weldment"></select>
+  <button id="barRebuild" title="Build it again from its lines, with the settings it was built with (after its sketch changed)">Rebuild</button>
+  <button id="barApply" title="Build it again with the profile, joints and placement set above">Apply</button>
 </div>
 <div id="grip"><span></span></div>
 <script src="panel.js"></script>

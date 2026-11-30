@@ -102,7 +102,7 @@ function watchRoom() {
       return;
     }
     clearTimeout(roomTimer);
-    const v = room - topOf() - 44;
+    const v = room - topOf() - 44 - $("bar").offsetHeight;
     if (v < limit - 2) setMax(v);
   }, { threshold: Array.from({ length: 401 }, (_, i) => i / 400) });
   io.observe(el);
@@ -155,7 +155,7 @@ const fold = (ids, open) => { for (const id of ids) $(`sec-${id}`).open = open; 
 
 // ---- the three steps
 let tab = "lines";
-const TABS = ["lines", "members", "output"];
+const TABS = ["lines", "members", "output", "settings"];
 function setTab(t, keep) {
   tab = TABS.includes(t) ? t : "lines";
   for (const b of $("tabs").querySelectorAll("button")) b.classList.toggle("on", b.dataset.tab === tab);
@@ -163,11 +163,12 @@ function setTab(t, keep) {
   if (!keep) status("");
   $("scroll").scrollTop = 0;
   physcad.storage.set("tab", tab);
-  refreshPicked(); remeasure();
+  showBar(); refreshPicked(); remeasure();
 }
 let wirePicked = async () => {}; // (the Lines step's own look at what is picked: set further down)
 async function refreshPicked() {
   if (tab === "lines") return wirePicked();
+  if (tab === "settings") { $("picked").textContent = "What stays the same from job to job. It is kept as you change it."; return; }
   try {
     const r = await run("picked"), n = (k, w) => `${k} ${w}${k === 1 ? "" : "s"} picked`;
     $("picked").textContent = tab === "output" ? (r.members ? `${n(r.members, "member")}: a load goes on these.` : "Lists and drawings are of every weldment in the document.")
@@ -222,8 +223,37 @@ function about() {
   if (SITE) { const a = document.createElement("a"); a.textContent = SITE.replace(/^https?:\/\//, "").replace(/\/$/, ""); a.style.cssText = "margin-left: 8px; color: var(--accent, #6aa9ff); cursor: pointer; text-decoration: underline"; a.addEventListener("click", () => { try { window.open(SITE, "_blank", "noopener"); } catch (e) { /* shown as text */ } }); el.append(a); }
 }
 
+// ---- settings that are the panel's own: page sizes and where files are saved
+let prefs = { psize: "A4", dsize: "A4", rsize: "A3", folder: "" };
+const savePrefs = () => physcad.storage.set("prefs", prefs);
+function showFolder() {
+  $("folderNow").textContent = prefs.folder ? `The cut list PDF and the cut sheet are saved into:\n${prefs.folder}` : "The cut list PDF and the cut sheet: you are asked where to save, every time.";
+  $("folderNow").style.whiteSpace = "pre-wrap"; $("folderNow").style.wordBreak = "break-all";
+  $("folderAsk").style.display = prefs.folder ? "" : "none";
+}
+async function initPrefs() {
+  try { prefs = { ...prefs, ...((await physcad.storage.get("prefs")) || {}) }; } catch (e) { /* defaults */ }
+  for (const id of ["psize", "dsize", "rsize"]) {
+    if ([...$(id).options].some((o) => o.value === prefs[id])) $(id).value = prefs[id];
+    $(id).addEventListener("change", () => { prefs[id] = $(id).value; savePrefs(); });
+  }
+  $("folderPick").addEventListener("click", () => busy($("folderPick"), async () => { const f = await physcad.files.pickFolder(); if (f) { prefs.folder = String(f); await savePrefs(); showFolder(); remeasure(); } }));
+  $("folderAsk").addEventListener("click", async () => { prefs.folder = ""; await savePrefs(); showFolder(); remeasure(); });
+  for (const id of ["stock", "kerf", "prSteel", "prStainless", "prAlu"]) $(id).addEventListener("change", () => saveList());
+  $("maxMitre").addEventListener("change", () => physcad.storage.set("settings", settings()));
+  showFolder();
+}
+// Saves one of the files; says where it went. A folder that can't be written to any more is forgotten.
+async function saveFile(id, args, what) {
+  let r;
+  try { r = await run(id, { ...args, ...(prefs.folder ? { folder: prefs.folder } : {}) }); }
+  catch (e) { if (!prefs.folder) throw e; throw new Error(`${e && e.message ? e.message : e}\n(Saving into ${prefs.folder} didn't work: choose the folder again under Settings.)`); }
+  if (r && r.saved) status(`${what} saved: ${r.path || r.name || ""}`); else status(`${what} not saved.`);
+}
+
 async function init() {
   about();
+  await initPrefs().catch(() => {});
   watchFold().catch(() => {});
   listColours(); setInterval(listColours, 3000); // follows a theme change
   allCatalog = (await run("catalog")).catalog;
@@ -258,7 +288,7 @@ async function init() {
     $("inch").checked = inch; unitLabels();
     for (const [id, v] of vals) $(id).value = inch ? r3(v / UNIT_BOXES[id]) : r3(v, id.startsWith("bk") ? 1 : 2);
     await saveList(); refreshCaps(); refreshLoads();
-    try { showTable(await run("cutList", listOpts())); } catch (e) { $("table").innerHTML = ""; }
+    try { showTable(await run("cutList", listOpts())); } catch (e) { hideTable(); }
     status(inch ? "Written in inches and pounds from now on. Weldments and plates already built keep their names until they are rebuilt." : "Written in mm and kg from now on.");
   });
   $("size").addEventListener("change", applySize);
@@ -305,7 +335,7 @@ async function runBuild(id, args) {
 async function after() {
   await refreshFrames();
   fold(["profile", "joints", "placement"], false); fold(["frames"], true); // room for the list
-  try { showTable(await run("cutList", listOpts())); } catch (e) { $("table").innerHTML = ""; }
+  try { showTable(await run("cutList", listOpts())); } catch (e) { hideTable(); }
 }
 function buildArgs() { const args = { ...settings() }; delete args.size; return args; }
 
@@ -348,8 +378,34 @@ async function refreshFrames() {
     });
     row.append(head, btns); box.append(row);
   }
-  summaries(); remeasure();
+  showBar(); summaries(); remeasure();
 }
+// The row under the scrolling part: the weldment to build again, always in view on the Members step.
+function showBar() {
+  const can = frames.filter((f) => f.canUpdate), sel = $("barFrame"), was = sel.value;
+  $("bar").classList.toggle("on", tab === "members" && can.length > 0);
+  sel.innerHTML = "";
+  for (const f of can) { const o = document.createElement("option"); o.value = f.id || f.name; o.textContent = `${f.name}: ${f.label}`; sel.append(o); }
+  if (can.length > 1) { const o = document.createElement("option"); o.value = "*"; o.textContent = `All ${can.length} weldments`; sel.append(o); }
+  if ([...sel.options].some((o) => o.value === was)) sel.value = was; else if (can.length) sel.value = can[can.length - 1].id || can[can.length - 1].name; // the newest one
+}
+async function barRun(apply) {
+  const can = frames.filter((f) => f.canUpdate), v = $("barFrame").value, which = v === "*" ? can : can.filter((f) => (f.id || f.name) === v);
+  const a = apply ? buildArgs() : {}; delete a.component;
+  if (apply) await physcad.storage.set("settings", settings());
+  const out = []; let bad = false;
+  for (const f of which) { const r = await runBuild("update", { ...(f.id ? { id: f.id } : { name: f.name }), ...a }); out.push(r.text); bad = bad || r.bad; }
+  status(out.join("\n"), bad);
+  await refreshFrames();
+  try { showTable(await run("cutList", listOpts())); } catch (e) { hideTable(); }
+}
+$("barRebuild").addEventListener("click", () => busy($("barRebuild"), () => barRun(false)));
+$("barApply").addEventListener("click", () => {
+  const x = $("barApply");
+  if ($("barFrame").value === "*" && x.dataset.sure !== "1") { x.dataset.sure = "1"; x.textContent = "Apply to all?"; setTimeout(() => { x.dataset.sure = ""; x.textContent = "Apply"; }, 4000); return; }
+  x.dataset.sure = ""; x.textContent = "Apply";
+  busy(x, () => barRun(true));
+});
 $("turn").addEventListener("click", () => busy($("turn"), async () => {
   status("Turning…");
   const r = await run("turn", {});
@@ -487,7 +543,7 @@ const femArgs = () => ({ feet: $("femFeet").value, selfWeight: $("femSelf").chec
 for (const [id, pdf] of [["femSheet", false], ["femPdf", true]]) $(id).addEventListener("click", async () => {
   const b = $(id); b.disabled = true; femStatus("Making the report sheet…");
   try {
-    const r = await run("analysisReport", { ...femArgs(), size: $("dsize").value, pdf });
+    const r = await run("analysisReport", { ...femArgs(), size: prefs.rsize, pdf });
     femStatus([`Report sheet made: it is in the drawings${pdf && r.saved ? ", and saved as a PDF" : ""}.`, ...(r.failed || [])].join("\n"), (r.failed || []).length > 0);
   } catch (e) { femStatus(e && e.message ? e.message : String(e), true); }
   b.disabled = false;
@@ -564,16 +620,27 @@ function showTable(l) {
     h += `</table><table><tr><th>Plate</th><th class="n">Qty</th><th>Size</th><th>Holes</th><th class="n">${u.wt}</th></tr>`;
     for (const c of l.plates) h += `<tr>${cell(c.part)}${cell(c.qty, 1)}${cell(c.lab)}${cell(c.holes)}${cell(c.kgAllS ?? c.kgAll, 1)}</tr>`;
   }
-  $("table").innerHTML = h + `</table>`; remeasure();
+  $("table").innerHTML = h + `</table>`;
+  const pcs = l.rows.reduce((a, r) => a + r.qty, 0);
+  $("listNote").textContent = `${l.rows.length} different piece${l.rows.length === 1 ? "" : "s"}, ${pcs} in all${l.nest ? `; bars of ${l.stockS || l.stock}` : ""}.`;
+  $("sum-list").textContent = `${pcs} piece${pcs === 1 ? "" : "s"}`;
+  $("list").textContent = "Hide cut list"; remeasure();
 }
+function hideTable() { $("table").innerHTML = ""; $("listNote").textContent = ""; $("list").textContent = "Show cut list"; remeasure(); }
 // what the cut list is worked out with: the bar plan and the prices
 const listOpts = () => ({ stock: Number($("stock").value) || 0, kerf: Number($("kerf").value) || 0, prices: { steel: Number($("prSteel").value) || 0, stainless: Number($("prStainless").value) || 0, aluminium: Number($("prAlu").value) || 0 } });
 const saveList = () => physcad.storage.set("listOpts", { ...listOpts(), welds: $("weldSym").checked });
-$("list").addEventListener("click", () => busy($("list"), async () => { await saveList(); showTable(await run("cutList", listOpts())); status(""); }));
-$("csv").addEventListener("click", () => busy($("csv"), async () => { await saveList(); await run("saveCutList", listOpts()); }));
-$("sheet").addEventListener("click", () => busy($("sheet"), async () => { await run("saveCutSheet"); }));
+$("list").addEventListener("click", () => busy($("list"), async () => {
+  if ($("table").innerHTML) { hideTable(); status(""); return; }
+  await saveList(); $("listNote").textContent = "Working the cut list out…";
+  try { showTable(await run("cutList", listOpts())); } catch (e) { hideTable(); throw e; }
+  status(`Cut list: ${$("listNote").textContent}`);
+  try { $("table").scrollIntoView({ block: "nearest" }); } catch (e) { /* shown anyway */ }
+}));
+$("pdf").addEventListener("click", () => busy($("pdf"), async () => { await saveList(); await saveFile("saveCutList", { ...listOpts(), format: "pdf", size: prefs.psize }, "Cut list PDF"); }));
+$("sheet").addEventListener("click", () => busy($("sheet"), async () => { await saveFile("saveCutSheet", {}, "Cut sheet"); }));
 const drawn = (r) => status(`${r.made.length} drawing${r.made.length === 1 ? "" : "s"} made.${r.failed.length ? "\n" + r.failed.join("\n") : ""}`, r.failed.length > 0);
-$("drawings").addEventListener("click", () => busy($("drawings"), async () => drawn(await run("drawings", { size: $("dsize").value, iso: $("iso").checked, welds: $("weldSym").checked }))));
+$("drawings").addEventListener("click", () => busy($("drawings"), async () => drawn(await run("drawings", { size: prefs.dsize, iso: $("iso").checked, welds: $("weldSym").checked }))));
 $("partdrawings").addEventListener("click", () => busy($("partdrawings"), async () => drawn(await run("drawings", { perPart: true }))));
 
 

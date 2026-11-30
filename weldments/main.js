@@ -199,7 +199,7 @@ const SHAPES = {
   stairs: { name: "Stair stringers", fields: [["h", "Total rise", 1000], ["l", "Total going (X)", 1400], ["w", "Width (Y)", 800], ["riser", "Step height", 175, "Every step is this high except the first, at the bottom, which takes what is left over. 0: use the number of steps"], ["n", "Steps", 5, "Only used when the step height is 0: that many equal steps"]],
     selects: [["common", "Common heights", [["", "(own value)"], ["150", "150: easy, public"], ["160", "160"], ["170", "170: comfortable"], ["175", "175: usual at home"], ["180", "180"], ["190", "190: steep"], ["200", "200: steep, limit"]], "Sets the step height; it can still be typed freely", "riser"],
       ["cross", "Cross pieces", [["every", "Every step"], ["ends", "Bottom and top"], ["none", "None"]], "Steel cross pieces. None: for wooden treads on brackets, added in Weldments"]], lines(p) { return stairPlan(p).lines; } },
-  truss: { name: "Roof truss", fields: [["w", "Span (X)", 3000], ["h", "Height", 800], ["n", "Panels (even)", 4]], lines(p) {
+  truss: { name: "Roof truss", hidden: true, fields: [["w", "Span (X)", 3000], ["h", "Height", 800], ["n", "Panels (even)", 4]], lines(p) {
     need(p, "w", "h"); let n = Math.max(2, Math.round(Number(p.n) || 0)); if (n % 2) n++;
     const top = (x) => (x <= p.w / 2 ? (p.h * x) / (p.w / 2) : (p.h * (p.w - x)) / (p.w / 2)), P = (x, z) => [x, 0, z], xs = Array.from({ length: n + 1 }, (_, i) => (p.w * i) / n);
     const out = [];
@@ -619,8 +619,8 @@ if (typeof physcad !== "undefined") {
   reg("picks", "What is picked", "The picked lines and points, and where a connection with these settings would run.", { from: S, fromDist: N, to: S, toDist: N }, describePicks);
   reg("line", "Line in space", "A line from a: [x, y, z] to b: [x, y, z], or from a along dir: [x, y, z] for length mm.", { a: A, b: A, dir: A, length: N }, line);
   reg("lines", "Lines in space", "Several lines at once: lines: [[a, b], …], each end [x, y, z] mm. They are sorted onto as few sketches as will hold them.", { lines: A, name: S }, linesCmd);
-  reg("shape", "Frame from sizes", "A ready-made wireframe from its sizes. type: table | shelf | grid (flat frame with cross members) | gate | trestle | stairs | truss; its sizes as the shapes command lists them (stairs: riser is the step height, every step but the lowest; 0: n equal steps); at: [x, y, z] where its corner goes (default the origin).", { type: S, at: A, w: N, d: N, h: N, n: N, s: N, l: N, z: N, riser: N, gap: N, tie: N, stretcher: N, lean: N, legs: S, sides: S, diag: S, cross: S, bottom: B, brace: B }, shape);
-  physcad.commands.register({ id: "shapes", title: "Ready-made frames", description: "The ready-made frames and the sizes each takes.", run: async () => ({ shapes: Object.entries(SHAPES).map(([type, s]) => ({ type, name: s.name, fields: s.fields.map(([id, label, def, tip]) => ({ id, label, def, tip: tip || "" })), selects: (s.selects || []).map(([id, label, options, tip, sets]) => ({ id, label, options, tip: tip || "", sets: sets || "" })), checks: (s.checks || []).map(([id, label, def]) => ({ id, label, def })) })) }) });
+  reg("shape", "Frame from sizes", "A ready-made wireframe from its sizes. type: table | shelf | grid (flat frame with cross members) | gate | trestle | stairs; its sizes as the shapes command lists them (stairs: riser is the step height, every step but the lowest; 0: n equal steps); at: [x, y, z] where its corner goes (default the origin).", { type: S, at: A, w: N, d: N, h: N, n: N, s: N, l: N, z: N, riser: N, gap: N, tie: N, stretcher: N, lean: N, legs: S, sides: S, diag: S, cross: S, bottom: B, brace: B }, shape);
+  physcad.commands.register({ id: "shapes", title: "Ready-made frames", description: "The ready-made frames and the sizes each takes.", run: async () => ({ shapes: Object.entries(SHAPES).filter(([, s]) => !s.hidden).map(([type, s]) => ({ type, name: s.name, fields: s.fields.map(([id, label, def, tip]) => ({ id, label, def, tip: tip || "" })), selects: (s.selects || []).map(([id, label, options, tip, sets]) => ({ id, label, options, tip: tip || "", sets: sets || "" })), checks: (s.checks || []).map(([id, label, def]) => ({ id, label, def })) })) }) });
   reg("brace", "Brace a corner", "The diagonal across the corner where the two picked lines meet: leg mm along each (leg2: a different length along the second). all: true braces every corner between an upright and a rail among the picked lines.", { leg: N, leg2: N, all: B }, brace);
   reg("divide", "Lines in between", "count lines evenly spaced between the two picked lines (rungs, shelf supports).", { count: N }, divide);
   reg("repeat", "Repeat lines", "Copies of the picked lines: count of them, each step: [x, y, z] mm further.", { step: A, count: N }, repeat);
@@ -2405,6 +2405,88 @@ function csvOf(list) {
   return out.map((r) => r.map(q).join(",")).join("\r\n") + "\r\n";
 }
 
+// ---- the cut list as a PDF, written here letter by letter: plain tables in Helvetica, no drawing
+// sheet needed. Everything in the file is ASCII (other letters as octal escapes), so it can be
+// handed over as text.
+const PDF_W = "278 278 355 556 556 889 667 191 333 333 389 584 278 333 278 278 556 556 556 556 556 556 556 556 556 556 278 278 584 584 584 556 1015 667 667 722 722 667 611 778 722 278 500 667 556 833 722 778 667 778 722 667 611 722 667 944 667 667 611 278 278 278 469 556 333 556 556 500 556 556 278 556 556 222 222 500 222 833 556 556 556 556 333 500 278 556 500 722 500 500 500 334 260 334 584".split(" ").map(Number); // Helvetica, letters 32 to 126
+const PDF_PAGES = { A4: [210, 297], A3: [297, 420], A2: [420, 594], "ANSI A": [215.9, 279.4], "ANSI B": [279.4, 431.8] }; // mm, upright
+const pdfClean = (v) => String(v == null ? "" : v).replace(/[\u2013\u2014]/g, "-").replace(/\u2026/g, "...").replace(/\u2192/g, "->").replace(/[^\x20-\x7e\xa0-\xff]/g, "?");
+const pdfWidth = (t, fs, bold) => { let w = 0; for (const ch of pdfClean(t)) { const c = ch.charCodeAt(0); w += c < 127 ? PDF_W[c - 32] : c === 176 ? 400 : c === 216 ? 778 : 556; } return (w / 1000) * fs * (bold ? 1.08 : 1); };
+const pdfStr = (t) => `(${pdfClean(t).replace(/[\\()]/g, (c) => `\\${c}`).replace(/[\xa0-\xff]/g, (c) => `\\${c.charCodeAt(0).toString(8)}`)})`;
+function pdfOf(list, size) {
+  const u = list.u || unitNames(), k = String(size || "A4").toUpperCase().replace(/^LETTER$/, "ANSI A").replace(/^TABLOID$/, "ANSI B"), mm = PDF_PAGES[k] || PDF_PAGES.A4, PT = 72 / 25.4;
+  const money = (v) => (v == null ? "" : Number(v).toFixed(2)), cost = list.cost != null;
+  // the tables: head, which columns are numbers (set to the right), rows
+  const tables = [];
+  tables.push({ title: "Pieces", head: ["Part", "Qty", "Profile", "Material", `Length${u.inch ? " (in)" : ` (${u.len})`}`, "Short side", "End A", "End B", `${u.wt} each`, `${u.wt} total`], num: [1, 4, 5, 8, 9],
+    rows: list.rows.map((r) => [r.part, r.qty, r.lab, r.mat, lenS(r.len), lenS(r.sh), r.e[0], r.e[1], wS(r.kg) ?? "", wS(r.kgAll) ?? ""]) });
+  tables.push({ title: "Totals", head: ["Profile", "Material", "Pieces", `Total length (${u.run})`, `Total ${u.wt}`, ...(cost ? ["Cost"] : [])], num: [2, 3, 4, 5],
+    rows: list.totals.map((t) => [t.profile, t.material, t.pieces, runS(t.length, 3), wS(t.kg), ...(cost ? [money(t.cost)] : [])]) });
+  if ((list.plates || []).length) tables.push({ title: "Plates and parts", head: ["Plate", "Qty", "Size", "Material", "Holes", `${u.wt} each`, `${u.wt} total`, ...(cost ? ["Cost"] : [])], num: [1, 5, 6, 7],
+    rows: list.plates.map((c) => [c.part, c.qty, c.lab, c.mat, c.holes, wS(c.kg) ?? "", wS(c.kgAll) ?? "", ...(cost ? [money(c.cost)] : [])]) });
+  if (list.nest) {
+    const rows = [];
+    for (const g of list.nest) { g.bars.forEach((b, i) => rows.push([i ? "" : g.profile, i ? "" : g.count, i + 1, b.cuts.join(" + "), b.left])); if (g.tooLong.length) rows.push([g.profile, "", "", `longer than a bar: ${g.tooLong.join(" + ")}`, ""]); }
+    tables.push({ title: `Bars of ${u.inch ? rnd(list.stock / IN, 2) : list.stock} ${u.len} to buy, ${u.inch ? rnd(list.kerf / IN, 3) : list.kerf} ${u.len} per saw cut`, head: ["Profile", "Buy", "Bar", "Cut from it", "Left"], num: [1, 2, 4], rows });
+  }
+  const sums = [];
+  if (cost) sums.push(`Material cost: ${money(list.cost)}`);
+  if (list.weld) sums.push(`Weld length (estimate): ${list.weldS || `${runS(list.weld, 2)} ${u.run}`}`);
+  // set out: upright unless a table is too wide for that; a table still too wide gets its widest
+  // column folded onto several lines, and smaller letters if that isn't enough
+  const FS = 8.5, PAD = 3, M = 15 * PT;
+  const nat = (t, fs) => t.head.map((h, c) => Math.max(pdfWidth(h, fs, true), ...t.rows.map((r) => pdfWidth(r[c], fs))) + 2 * PAD);
+  const sum = (a) => a.reduce((x, y) => x + y, 0);
+  const upright = tables.every((t) => sum(nat(t, FS)) <= mm[0] * PT - 2 * M);
+  const PW = (upright ? mm[0] : mm[1]) * PT, PH = (upright ? mm[1] : mm[0]) * PT, UW = PW - 2 * M;
+  const pages = [[]]; let y = PH - M;
+  const out = (x) => pages[pages.length - 1].push(x);
+  const text = (x, yy, t, fs, bold, right) => out(`BT /F${bold ? 2 : 1} ${fs} Tf ${rnd(right ? x - pdfWidth(t, fs, bold) : x, 2)} ${rnd(yy, 2)} Td ${pdfStr(t)} Tj ET`);
+  const line = (x1, y1, x2, y2, w) => out(`${w || 0.4} w ${rnd(x1, 2)} ${rnd(y1, 2)} m ${rnd(x2, 2)} ${rnd(y2, 2)} l S`);
+  const newPage = () => { pages.push([]); y = PH - M; };
+  const fold = (t, w, fs) => { const words = pdfClean(t).split(" "), ls = []; let cur = ""; for (const wd of words) { if (cur && pdfWidth(`${cur} ${wd}`, fs) > w) { ls.push(cur); cur = wd; } else cur = cur ? `${cur} ${wd}` : wd; } ls.push(cur); return ls; };
+  text(M, y - 14, `Cut list: ${list.doc}`, 14, true); y -= 26;
+  text(M, y, `Lengths are the longest side of each piece, in ${u.inch ? "inches (in brackets: to the nearest 1/32)" : "mm"}. Angles are measured from a square cut. ${new Date().toISOString().slice(0, 10)}`, 7.5); y -= 8;
+  for (const t of tables) {
+    let fs = FS, w = nat(t, fs), wide = -1;
+    if (sum(w) > UW) { wide = w.indexOf(Math.max(...w)); w[wide] = Math.max(90, UW - (sum(w) - w[wide])); }
+    if (sum(w) > UW) { const f = UW / sum(w); fs = rnd(FS * f, 2); w = w.map((v) => v * f); }
+    const lh = fs * 1.35, TW = sum(w), xs = w.map((_, c) => M + sum(w.slice(0, c)));
+    const cells = (r) => r.map((v, c) => (c === wide ? fold(v, w[c] - 2 * PAD, fs) : [v == null ? "" : String(v)]));
+    const draw = (r, bold) => {
+      const cs = cells(r), h = Math.max(...cs.map((q) => q.length)) * lh + 4;
+      if (bold) out(`0.9 g ${rnd(M, 2)} ${rnd(y - h, 2)} ${rnd(TW, 2)} ${rnd(h, 2)} re f 0 g`);
+      cs.forEach((q, c) => q.forEach((tx, i) => { const right = t.num.includes(c); text(right ? xs[c] + w[c] - PAD : xs[c] + PAD, y - 2 - fs - i * lh + 1.5, tx, fs, bold, right); }));
+      line(M, y - h, M + TW, y - h, bold ? 0.6 : 0.25); y -= h;
+    };
+    const rowH = (r) => Math.max(...cells(r).map((q) => q.length)) * lh + 4;
+    if (y - (20 + rowH(t.head) * 3) < M + 14) newPage();
+    y -= 16; text(M, y, t.title, 10, true); y -= 5;
+    const head = () => { line(M, y, M + TW, y, 0.6); draw(t.head, true); };
+    head();
+    for (const r of t.rows) { if (y - rowH(r) < M + 14) { newPage(); head(); } draw(r, false); }
+  }
+  if (sums.length) { if (y - 16 - sums.length * 13 < M + 14) newPage(); y -= 10; for (const q of sums) { y -= 13; text(M, y, q, 9.5, true); } }
+  pages.forEach((pg, i) => { pg.push(`BT /F1 7 Tf ${rnd(M, 2)} ${rnd(M - 4, 2)} Td ${pdfStr(`Cut list: ${list.doc}`)} Tj ET`); const t = `Weldments   page ${i + 1} of ${pages.length}`; pg.push(`BT /F1 7 Tf ${rnd(PW - M - pdfWidth(t, 7), 2)} ${rnd(M - 4, 2)} Td ${pdfStr(t)} Tj ET`); });
+  // the file: catalogue, page tree, two fonts, then a page and its drawing for every page
+  const objs = [`<< /Type /Catalog /Pages 2 0 R >>`, `<< /Type /Pages /Kids [${pages.map((_, i) => `${5 + 2 * i} 0 R`).join(" ")}] /Count ${pages.length} >>`,
+    `<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>`, `<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>`];
+  for (const pg of pages) { const body = pg.join("\n"); objs.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${rnd(PW, 2)} ${rnd(PH, 2)}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents ${objs.length + 2} 0 R >>`); objs.push(`<< /Length ${body.length} >>\nstream\n${body}\nendstream`); }
+  let pdf = "%PDF-1.4\n"; const at = [];
+  objs.forEach((o, i) => { at.push(pdf.length); pdf += `${i + 1} 0 obj\n${o}\nendobj\n`; });
+  const xref = pdf.length;
+  pdf += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n${at.map((a) => `${String(a).padStart(10, "0")} 00000 n \n`).join("")}trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return pdf;
+}
+// Saves a file the plugin made: into the folder given (one the person chose for the plugin: no
+// question asked, and where it went is known), or else by asking where.
+async function saveOut(name, data, folder) {
+  name = String(name).replace(/[\\/:*?"<>|]+/g, "_");
+  if (folder) { const f = String(folder), sep = f.includes("\\") && !f.includes("/") ? "\\" : "/", path = f.replace(/[\\/]+$/, "") + sep + name; await physcad.files.write(path, data); return { saved: true, name, path }; }
+  const r = await physcad.files.save(name, data);
+  return r && typeof r === "object" ? r : { saved: !!r, name };
+}
+
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
 // One side view of a part: ends at true scale, the middle shortened when the part is long.
@@ -2547,14 +2629,17 @@ function plateShapes(c, x, yTop, cw, ch, T) {
   return out;
 }
 
+// Drawing sheets (landscape): width, height, and how high the title block reaches (with room over it).
+const SHEETS = { A4: [297, 210, 47], A3: [420, 297, 62], A2: [594, 420, 62], A1: [841, 594, 62], "ANSI A": [279.4, 215.9, 48], "ANSI B": [431.8, 279.4, 62], "ANSI C": [558.8, 431.8, 62] };
+const sheetOf = (size, def) => { const k = String(size || def).toUpperCase().replace(/^LETTER$/, "ANSI A").replace(/^TABLOID$/, "ANSI B"), name = SHEETS[k] ? k : def, [SW, SH, floor] = SHEETS[name]; return { name, SW, SH, floor, big: SW >= 400 }; };
+
 async function makeCutSheets(p) {
   const list = await currentList();
   list.welds = !!p.welds;
-  const A3 = String(p.size || "A4").toUpperCase() === "A3";
-  const SW = A3 ? 420 : 297, SH = A3 ? 297 : 210;
+  const sheet = sheetOf(p.size, "A4"), SW = sheet.SW, SH = sheet.SH;
   const left = 14, right = SW - 14, top = SH - 14, RH = 19.5, hh = 6, LBL = 52;
   const CW = (right - left) / 2, VW = CW - LBL; // two pieces side by side; one that needs both views takes the row
-  const first = top - 9, floor = A3 ? 62 : 47; // the title block sits below (it is taller on an A3 sheet)
+  const first = top - 9, floor = sheet.floor; // the title block sits below (it is taller on the bigger sheets)
   const perSheet = Math.max(1, Math.floor((first - floor) / RH));
   const viewsOf = (r) => { const need = [0, 1].filter((ax) => r.g.some((g) => { const v = [0, 1, 2].map((k) => Math.max(...[0, 1, 2].map((j) => (ax === 0 ? g[k * 3 + j] : g[j * 3 + k])))); return Math.abs(v[0] - v[1]) > 0.05 || Math.abs(v[1] - v[2]) > 0.05; })); return need.length ? need : [0]; };
   const pages = [[]];
@@ -2596,7 +2681,7 @@ async function makeCutSheets(p) {
     }
     try {
       const subject = withIso ? { bodies: [...list.rows.flatMap((r) => r.bodies), ...(list.plates || []).flatMap((c) => c.bodies)] } : { body: rows[0].bodies[0] };
-      const d = await cmd("drawing.create", { ...subject, template: "single", dimensions: "none", size: A3 ? "A3" : "A4", orientation: "landscape", name: `Cut sheet${pages.length > 1 ? ` ${pi + 1}` : ""}: ${list.doc}`, open: false });
+      const d = await cmd("drawing.create", { ...subject, template: "single", dimensions: "none", size: sheet.name, orientation: "landscape", name: `Cut sheet${pages.length > 1 ? ` ${pi + 1}` : ""}: ${list.doc}`, open: false });
       const id = d && (d.id || (d.drawing && d.drawing.id));
       // the template's own view of the piece isn't wanted on this sheet: parked off it
       try { await cmd("drawing.update", { id, scale: 0.01, title: { title: `Cut sheet ${list.doc}` }, views: [{ id: "v-front", at: [-400, -400], scale: 0.01 }] }); } catch (x) { /* stays where it is */ }
@@ -2620,7 +2705,7 @@ async function makeCutSheets(p) {
       shapes.push(...plateShapes(c, x, y, CW - 2, PH, T));
     });
     try {
-      const d = await cmd("drawing.create", { body: mine[0].bodies[0], template: "single", dimensions: "none", size: A3 ? "A3" : "A4", orientation: "landscape", name: `Plates${nP > 1 ? ` ${pg + 1}` : ""}: ${list.doc}`, open: false });
+      const d = await cmd("drawing.create", { body: mine[0].bodies[0], template: "single", dimensions: "none", size: sheet.name, orientation: "landscape", name: `Plates${nP > 1 ? ` ${pg + 1}` : ""}: ${list.doc}`, open: false });
       const id = d && (d.id || (d.drawing && d.drawing.id));
       try { await cmd("drawing.update", { id, scale: 0.01, title: { title: `Plates and parts ${list.doc}` }, views: [{ id: "v-front", at: [-400, -400], scale: 0.01 }] }); } catch (x) { /* stays where it is */ }
       await cmd("drawing.addShape", { id, shapes });
@@ -2967,8 +3052,7 @@ async function analyse(p) {
 // of what every member takes. pdf: true saves that sheet as a PDF as well.
 async function analysisReport(p) {
   const a = await analyse(p), list = await currentList();
-  const A3 = String(p.size || "A3").toUpperCase() !== "A4";
-  const SW = A3 ? 420 : 297, SH = A3 ? 297 : 210, left = 14, right = SW - 14, top = SH - 14, first = top - 9, floor = A3 ? 62 : 47;
+  const sheet = sheetOf(p.size, "A3"), A3 = sheet.big, SW = sheet.SW, SH = sheet.SH, left = 14, right = SW - 14, top = SH - 14, first = top - 9, floor = sheet.floor;
   const x1 = rnd(left + (right - left) * 0.31), x2 = rnd(left + (right - left) * 0.64), half = rnd((first + floor) / 2), pm = rnd(first - (first - floor) * 0.52);
   const fs = A3 ? 2.5 : 2.1, lh = fs * 1.55, r2 = (q) => q.map((v) => rnd(v, 2));
   const shapes = [];
@@ -3033,7 +3117,7 @@ async function analysisReport(p) {
     wrap("Force: along the member, minus is compression. Moment: its largest bending moment. Buckling: how many times its load it would take to buckle (below 3 is too close).", w, ts).forEach((t, i) => T([x2 + 1.5, y - 1 - i * ts * 1.5], t, ts * 0.92));
   }
   const bodies = [...list.rows.flatMap((r) => r.bodies), ...(list.plates || []).flatMap((c) => c.bodies)];
-  const d = await cmd("drawing.create", { bodies, template: "single", dimensions: "none", size: A3 ? "A3" : "A4", orientation: "landscape", name: `Analysis: ${list.doc}`, open: p.open !== false });
+  const d = await cmd("drawing.create", { bodies, template: "single", dimensions: "none", size: sheet.name, orientation: "landscape", name: `Analysis: ${list.doc}`, open: p.open !== false });
   const id = d && (d.id || (d.drawing && d.drawing.id));
   const failed = [];
   // the two views of the model, each fitted in its box
@@ -3064,15 +3148,16 @@ if (typeof physcad !== "undefined") {
   register({ id: "picked", title: "Picked lines", description: "How many usable lines are picked. all: true first picks every sketch of the document that has lines to build on (not the plugin's own profile sketches), ready for build.", params: obj({ all: B }), run: async (p) => { let sketches; if (p && p.all) sketches = await pickAllSketches(); const r = await readLines({}); let members = 0; try { members = (await pickedMembers({})).members.length; } catch (e) { /* none */ } return { lines: r.lines.length, ignored: r.ignored, members, ...(sketches === undefined ? {} : { sketches }) }; } });
   register({ id: "cutList", title: "Cut list", description: "The cut list of the weldment members in this document: rows, totals, plates, the weld length (an estimate) and csv. stock (bar length, mm) with kerf (mm per cut) adds which bars to buy and what to cut from each; prices: {steel, stainless, aluminium} per kg adds the cost.", params: obj({ stock: N, kerf: N, prices: { type: "object" } }), run: async (p) => { const l = await currentList(p); return { ...l, csv: csvOf(l) }; } });
   register({
-    id: "saveCutList", title: "Save cut list (CSV)", description: "Save the cut list as a CSV file.",
-    params: obj({ stock: N, kerf: N, prices: { type: "object" } }),
-    run: async (p) => { const l = await currentList(p); return { saved: await physcad.files.save(`${l.doc} cut list.csv`, csvOf(l)) }; },
+    id: "saveCutList", title: "Save cut list (PDF)", description: "Save the cut list as a PDF (format: pdf, the default; size: A4 (default) | A3 | A2 | ANSI A (letter) | ANSI B (tabloid)) or as a CSV file (format: csv): the pieces, the totals, plates, and with stock / kerf / prices the bar plan and the cost. folder: a folder the person chose for this plugin: saved straight into it (the answer has its path); without: a dialog asks where.",
+    params: obj({ stock: N, kerf: N, prices: { type: "object" }, format: S, size: S, folder: S }),
+    run: async (p) => { p = p || {}; const l = await currentList(p), csv = p.format === "csv"; return saveOut(`${l.doc} cut list.${csv ? "csv" : "pdf"}`, csv ? csvOf(l) : pdfOf(l, p.size), p.folder); },
   });
   register({
-    id: "saveCutSheet", title: "Save cut sheet (HTML)", description: "Save a printable cut sheet: the cut list and a dimensioned sketch of every different piece with its saw angles.",
-    run: async () => { const l = await currentList(); return { saved: await physcad.files.save(`${l.doc} cut sheet.html`, sheetHtml(l)) }; },
+    id: "saveCutSheet", title: "Save cut sheet (HTML)", description: "Save a printable cut sheet: the cut list and a dimensioned sketch of every different piece with its saw angles. folder: as for saveCutList.",
+    params: obj({ folder: S }),
+    run: async (p) => { const l = await currentList(); return saveOut(`${l.doc} cut sheet.html`, sheetHtml(l), (p || {}).folder); },
   });
-  register({ id: "drawings", title: "Make drawings", description: "Cut sheets as PhysCAD drawings: several pieces per sheet, each with its number, quantity, length and saw angles. size: A4 (default) or A3. iso: true puts an isometric view of the whole weldment on the first sheet, with a balloon on every part carrying its cut list number; welds: true adds a weld symbol (fillet, all round) at up to twelve joints of it. perPart: true makes one three-view drawing per piece instead (max: how many at most, default 30).", params: obj({ size: { type: "string" }, perPart: { type: "boolean" }, iso: { type: "boolean" }, welds: { type: "boolean" }, open: { type: "boolean" }, max: N }), run: (p) => makeDrawings(p || {}) });
+  register({ id: "drawings", title: "Make drawings", description: "Cut sheets as PhysCAD drawings: several pieces per sheet, each with its number, quantity, length and saw angles. size: A4 (default), A3, A2, ANSI A or ANSI B. iso: true puts an isometric view of the whole weldment on the first sheet, with a balloon on every part carrying its cut list number; welds: true adds a weld symbol (fillet, all round) at up to twelve joints of it. perPart: true makes one three-view drawing per piece instead (max: how many at most, default 30).", params: obj({ size: { type: "string" }, perPart: { type: "boolean" }, iso: { type: "boolean" }, welds: { type: "boolean" }, open: { type: "boolean" }, max: N }), run: (p) => makeDrawings(p || {}) });
   register({
     id: "caps", title: "Add end caps",
     description: "Put a plate on the end of the picked members (pick their bodies; or bodies: [ids]). mode: flush (the section's own outline) | extended (plateW x plateH mm, corner: corner radius); thickness (mm); centreHole: its diameter; fourHoles: their diameter, with spacingX and spacingY (hole centre to centre, mm); end: free (ends not joined to anything, the default) | lower | upper | both. legs: true takes every leg in the document (standing members with a free lower end) instead of the picked ones. height: extend (the plate is added on the end, the default) | keep (the member is shortened by the plate's thickness, so the overall size stays as drawn; the weldment is rebuilt).",
@@ -3086,7 +3171,7 @@ if (typeof physcad !== "undefined") {
   register({ id: "feet", title: "Add castors or feet", description: "A stand-in model of a castor (kind: castor, size: wheel diameter 50 | 75 | 100 | 125 | 160 | 200) or a levelling foot (kind: foot, size: 8 | 10 | 12 | 16 for M8…M16) under the free end of every picked upright; under its end cap when it has one. legs: true takes every leg in the document instead of the picked ones. plate: true first makes a matching mounting plate on each leg that has none (a castor: its own plate size and hole pattern; a foot: the section's size with a hole for the stud), thickness mm thick (default 6), corner: its corner radius. height: extend (added below, the default) | keep (the leg is shortened by the castor's or foot's height, so the top stays as high as drawn; the weldment is rebuilt).", params: obj({ legs: B, plate: B, thickness: N, corner: N, height: S, kind: S, size: N, bodies: { type: "array" } }), run: (p) => addFeet(p || {}) });
   register({ id: "castors", title: "Castor sizes", description: "The castor and foot sizes, with each castor's plate and hole pattern (typical values).", run: async () => ({ castors: Object.entries(CASTORS).map(([size, c]) => ({ size: Number(size), plate: c.plate, holes: c.holes, height: c.h })), feet: Object.entries(FEET).map(([size, f]) => ({ size: Number(size), base: f.base, stud: f.stud })) }) });
   register({ id: "loadAdd", title: "Add a load", description: "A load on the picked members (or bodies: [ids]), kept for the analysis: kg (or newton), dir: down | up | +x | -x | +y | -y, how: spread (shared out along the members by their length) | middle (shared equally between the members' middles) | point (at the picked spots, shared equally: a sketch point on a member is exactly there, a picked face or edge of a member is its middle; or point: [x, y, z]; each is brought onto its member's centre line).", params: obj({ kg: N, newton: N, dir: S, how: S, bodies: { type: "array" }, point: { type: "array" } }), run: (p) => addLoad(p || {}) });
-  register({ id: "analysisReport", title: "Analysis sheet", description: "The analysis as a drawing sheet: the frame from the front and as an isometric, the picture of how it bends with the loads and feet, the loads and results in words, and a table of what every member takes. feet, selfWeight, yields as analyse; size: A3 (default) | A4; pdf: true also saves it as a PDF (path, or a dialog); open: false leaves the drawings workspace closed.", params: obj({ feet: S, selfWeight: B, yields: { type: "object" }, size: S, pdf: B, path: S, open: B }), run: (p) => analysisReport(p || {}) });
+  register({ id: "analysisReport", title: "Analysis sheet", description: "The analysis as a drawing sheet: the frame from the front and as an isometric, the picture of how it bends with the loads and feet, the loads and results in words, and a table of what every member takes. feet, selfWeight, yields as analyse; size: A3 (default) | A4 | A2 | ANSI A | ANSI B; pdf: true also saves it as a PDF (path, or a dialog); open: false leaves the drawings workspace closed.", params: obj({ feet: S, selfWeight: B, yields: { type: "object" }, size: S, pdf: B, path: S, open: B }), run: (p) => analysisReport(p || {}) });
   register({ id: "loadList", title: "Loads", description: "The loads kept for this document's analysis.", run: () => listLoads() });
   register({ id: "loadRemove", title: "Remove a load", description: "Remove a load (id from loadList), or all: true.", params: obj({ id: S, all: B }), run: (p) => removeLoad(p || {}) });
   register({ id: "analyse", title: "Work the frame out", description: "A static beam analysis of the document's weldments as one frame with rigid joints. feet: fixed | pinned (the free ends that point down are the supports); selfWeight: false leaves the members' own weight out; yields: {steel, stainless, aluminium} MPa (default 235, 205, 160). Answers: the largest deflection, and per member its stress, safety factor against yield, axial force (N, minus is compression), bending moment (Nm) and buckling factor; the weakest member; the frame's pieces with their movement, for drawing.", params: obj({ feet: S, selfWeight: B, yields: { type: "object" } }), run: (p) => analyse(p || {}) });
@@ -3108,4 +3193,4 @@ if (typeof physcad !== "undefined") {
   register({ id: "open", title: "Weldments", description: "Open the Weldments panel.", run: () => physcad.ui.openPanel("panel") });
   physcad.ui.addToolbarButton({ command: "open", tip: "Weldments" });
 }
-if (typeof module !== "undefined") module.exports = { wire: WIRE, frac, setInch: (v) => { INCH = !!v; }, sectionProps, beamK, solveFrame, analysisReport, addLoad, analyse, STRUCT, nestBars, addGussets, addHoles, addFeet, quickTable, addCaps, listCaps, removeCaps, saveCapDxf, capDxf, capSpec, CATALOG, makeProfile, planFrame, build, turnMembers, listFrames, removeFrame, updateFrame, axisAngle, envelope, currentList, csvOf, sheetHtml, makeDrawings, rowsOf };
+if (typeof module !== "undefined") module.exports = { wire: WIRE, frac, setInch: (v) => { INCH = !!v; }, sectionProps, beamK, solveFrame, analysisReport, addLoad, analyse, STRUCT, nestBars, addGussets, addHoles, addFeet, quickTable, addCaps, listCaps, removeCaps, saveCapDxf, capDxf, capSpec, CATALOG, makeProfile, planFrame, build, turnMembers, listFrames, removeFrame, updateFrame, axisAngle, envelope, currentList, csvOf, pdfOf, sheetHtml, makeDrawings, rowsOf };

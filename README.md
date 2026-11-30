@@ -12,7 +12,7 @@ The panel follows the job in three steps:
 
 ## 1 Lines
 
-Draws the lines the frame is built on, as ordinary sketches: a table, shelf, gate, trestle, truss
+Draws the lines the frame is built on, as ordinary sketches: a table, shelf, gate, trestle
 or stair straight from its sizes, a frame raised from an outline, lines between two picks, corner
 braces, repeats and mirrors, and a reference plane through three points. (This was the separate
 Wireframe plugin up to version 0.4.)
@@ -35,7 +35,7 @@ Builds frame members along those lines, or along any sketch lines or straight bo
 
 ## 3 Output
 
-- **Paperwork**: cut list with weights, bars to buy, weld length and cost (CSV), a printable cut
+- **Paperwork**: cut list with weights, bars to buy, weld length and cost (PDF), a printable cut
   sheet, PhysCAD drawings with an assembly view and part numbers, and sheets for the plates.
 - **Frame analysis**: a static beam check (deflection, stress, safety factor, buckling). Loads
   spread along members, at their middles or at a picked point; a report sheet (views, how it
@@ -43,6 +43,13 @@ Builds frame members along those lines, or along any sketch lines or straight bo
 - **Units**: everything is written in mm and kg, or in inches and pounds with one switch.
 
 ![A sheet of plates and parts](docs/plates-sheet.png)
+
+## Settings
+
+A fourth tab for what stays the same from job to job: inches and pounds, US profiles, the saw's
+steepest mitre and blade width, the bar length, prices, the page size of the cut list PDF, of the
+cut sheet drawings and of the analysis report (A4, A3, A2, Letter, Tabloid), and a folder that
+saved files go straight into.
 
 ## Install
 
