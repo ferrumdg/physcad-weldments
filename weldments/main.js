@@ -942,6 +942,36 @@ function joinInLine(lines) {
   return ls;
 }
 
+// Lines that cross part way along both (the two diagonals of a cross brace) can't both be whole
+// bars. One stays whole, the other is cut in two at the crossing and butts against it from both
+// sides. Kept whole: a level or upright bar before a diagonal, then the longer one, then the one
+// drawn first. A bar that is already built (fixed) always stays whole.
+function splitCrossings(lines, fixed) {
+  const ls = lines.map((l) => ({ A: l.A, B: l.B })), M = 2 * NODE_TOL;
+  const rank = (l) => { const a = unit(sub(l.B, l.A)); return [Math.abs(a[2]) < 0.02 || Math.abs(a[2]) > 0.999 ? 1 : 0, len(sub(l.B, l.A))]; };
+  const hit = (p, q) => { // where p and q cross, part way along both: [the point on p, the point on q]
+    const d1 = sub(p.B, p.A), d2 = sub(q.B, q.A), r = sub(p.A, q.A), a = dot(d1, d1), e = dot(d2, d2), b = dot(d1, d2), c = dot(d1, r), f = dot(d2, r), den = a * e - b * b;
+    if (a < 1 || e < 1 || den < 1e-9 * a * e) return null; // (in line or side by side: not a crossing)
+    const s = (b * f - c * e) / den, t = (a * f - b * c) / den, L1 = Math.sqrt(a), L2 = Math.sqrt(e);
+    if (s * L1 < M || (1 - s) * L1 < M || t * L2 < M || (1 - t) * L2 < M) return null;
+    const P = add(p.A, mul(d1, s)), Q = add(q.A, mul(d2, t));
+    return len(sub(P, Q)) < NODE_TOL ? [P, Q] : null;
+  };
+  for (let guard = 0; guard < 2000; guard++) {
+    let found = false;
+    scan: for (let i = 0; i < ls.length; i++) {
+      for (const f of fixed || []) { const X = hit(ls[i], f); if (X) { ls.splice(i, 1, { A: ls[i].A, B: X[1] }, { A: X[1], B: ls[i].B }); found = true; break scan; } }
+      for (let j = i + 1; j < ls.length; j++) {
+        const X = hit(ls[i], ls[j]); if (!X) continue;
+        const ri = rank(ls[i]), rj = rank(ls[j]), cut = ri[0] !== rj[0] ? (ri[0] < rj[0] ? i : j) : ri[1] < rj[1] - 1e-6 ? i : j, at = cut === i ? X[1] : X[0];
+        ls.splice(cut, 1, { A: ls[cut].A, B: at }, { A: at, B: ls[cut].B }); found = true; break scan;
+      }
+    }
+    if (!found) break;
+  }
+  return ls;
+}
+
 // lines: [{A, B}] world points. opts: {joint: mitre|butt, priority: frame|legs|equal, rotation,
 // alignX, alignY (-1|0|1)}. Returns members with their end cuts worked out.
 function planFrame(lines, prof, opts) {
@@ -952,7 +982,7 @@ function planFrame(lines, prof, opts) {
   const rot0 = ((Number(opts.rotation) || 0) * Math.PI) / 180;
   const off = [-(Number(opts.alignX) || 0) * prof.W / 2, -(Number(opts.alignY) || 0) * prof.H / 2];
   const members = [];
-  for (const l of orientLines(opts.joinLines === false ? lines : joinInLine(lines))) {
+  for (const l of orientLines(splitCrossings(opts.joinLines === false ? lines : joinInLine(lines), fixed))) {
     const A = l.A, B = l.B, L = len(sub(B, A)), a = unit(sub(B, A));
     if (members.some((s) => (len(sub(s.A, A)) < NODE_TOL && len(sub(s.B, B)) < NODE_TOL) || (len(sub(s.A, B)) < NODE_TOL && len(sub(s.B, A)) < NODE_TOL))) continue;
     if (fixed.some((s) => (len(sub(s.A, A)) < NODE_TOL && len(sub(s.B, B)) < NODE_TOL) || (len(sub(s.A, B)) < NODE_TOL && len(sub(s.B, A)) < NODE_TOL))) { already++; continue; }
@@ -1178,16 +1208,28 @@ function planFrame(lines, prof, opts) {
     const end = m.ends[k], u = end.u, exts = [];
     end.cuts = [];
     // (a brace is cut against everything else there; nothing else there is cut to a brace)
-    const others = [...n.ends.filter((e) => e.m !== m && !e.m.ends[e.k].brace).map((e) => ({ mj: e.m, uj: e.m.ends[e.k].u })), ...n.through.map((mj) => ({ mj, uj: null }))];
+    // Two braces that leave the node to the same side (a wall's rail and the diagonal that starts
+    // beside it) would lie in each other: the lesser one is cut against the other as well. The
+    // other: a level bar before a sloped one, then the longer, then the one drawn first.
+    const braceOver = (e) => { const o = e.m, lv = (q) => (Math.abs(q.a[2]) < 0.02 ? 1 : 0); return end.brace && dot(u, o.ends[e.k].u) > 0.3 && (lv(o) - lv(m) || o.L - m.L || m.i - o.i) > 0; };
+    const others = [...n.ends.filter((e) => e.m !== m && (!e.m.ends[e.k].brace || braceOver(e))).map((e) => ({ mj: e.m, uj: e.m.ends[e.k].u })), ...n.through.map((mj) => ({ mj, uj: null }))];
+    // Two that both stop against a third there, one on each side of it (the two rafters at a ridge
+    // beam or a king post), don't reach each other: neither is cut to the other.
+    const hosts = [...n.through, ...n.ends.filter((e) => !e.m.ends[e.k].brace).map((e) => e.m)];
+    const under = (q, uq, isB, h) => q !== h && (n.through.includes(h) || isB || cmp(n, q, h) < 0) && len(sub(uq, mul(h.a, dot(uq, h.a)))) > 0.05;
+    const apart = (mj, uj) => { const e2 = n.ends.find((e) => e.m === mj && e.m.ends[e.k].u === uj); return hosts.some((h) => under(m, u, end.brace, h) && under(mj, uj, !!(e2 && mj.ends[e2.k].brace), h) && dot(unit(sub(u, mul(h.a, dot(u, h.a)))), unit(sub(uj, mul(h.a, dot(uj, h.a))))) < -0.1); };
     for (const { mj, uj } of others) {
       const c = end.brace ? -1 : uj ? cmp(n, m, mj) : -1;
+      if (c < 0 && uj && apart(mj, uj)) continue;
       if (c < 0) { // butt against mj's side
         let w = sub(u, mul(mj.a, dot(u, mj.a)));
         const s = len(w);
         if (s < 0.05) { if (uj && dot(u, uj) > 0) warnings.push(`Members ${m.no} and ${mj.no} lie on top of each other`); continue; }
         w = mul(w, 1 / s);
         // a leaning member coming up under (or down onto) a level one is seated on it with one level cut
-        if (Math.abs(mj.a[2]) < 0.02 && Math.abs(u[2]) > 0.3 && Math.abs(u[2]) < 0.9998 && !(opts.fit && mj.round)) w = [0, 0, u[2] > 0 ? 1 : -1];
+        // (one that slopes less than 45 degrees and comes at the level one from the side, a rafter
+        // at a ridge beam, gets the plumb cut against its side instead: the cut the saw can make)
+        if (Math.abs(mj.a[2]) < 0.02 && Math.abs(u[2]) > 0.3 && Math.abs(u[2]) < 0.9998 && !(opts.fit && mj.round)) { const hz = [w[0], w[1], 0]; w = Math.abs(u[2]) < 0.7 && len(hz) > 0.5 ? unit(hz) : [0, 0, u[2] > 0 ? 1 : -1]; }
         if (opts.fit && mj.round) { // notched to fit round the other tube
           const Pi = add(n.P, m.offW), Pj = add(n.P, mj.offW), w0 = sub(Pi, Pj), bb = dot(u, mj.a);
           end.cuts.push({ kind: "cope", other: mj.no, tool: mj, R: mj.R + gap, Pj, aj: mj.a, ext: (dot(u, w0) - bb * dot(mj.a, w0)) / (1 - bb * bb), ang: deg(Math.asin(Math.min(1, s))) });
@@ -3193,4 +3235,4 @@ if (typeof physcad !== "undefined") {
   register({ id: "open", title: "Weldments", description: "Open the Weldments panel.", run: () => physcad.ui.openPanel("panel") });
   physcad.ui.addToolbarButton({ command: "open", tip: "Weldments" });
 }
-if (typeof module !== "undefined") module.exports = { wire: WIRE, frac, setInch: (v) => { INCH = !!v; }, sectionProps, beamK, solveFrame, analysisReport, addLoad, analyse, STRUCT, nestBars, addGussets, addHoles, addFeet, quickTable, addCaps, listCaps, removeCaps, saveCapDxf, capDxf, capSpec, CATALOG, makeProfile, planFrame, build, turnMembers, listFrames, removeFrame, updateFrame, axisAngle, envelope, currentList, csvOf, pdfOf, sheetHtml, makeDrawings, rowsOf };
+if (typeof module !== "undefined") module.exports = { wire: WIRE, frac, setInch: (v) => { INCH = !!v; }, sectionProps, beamK, solveFrame, analysisReport, addLoad, analyse, STRUCT, nestBars, addGussets, addHoles, addFeet, quickTable, addCaps, listCaps, removeCaps, saveCapDxf, capDxf, capSpec, CATALOG, makeProfile, planFrame, splitCrossings, build, turnMembers, listFrames, removeFrame, updateFrame, axisAngle, envelope, currentList, csvOf, pdfOf, sheetHtml, makeDrawings, rowsOf };
