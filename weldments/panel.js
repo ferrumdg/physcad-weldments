@@ -352,6 +352,17 @@ $("pickSketches").addEventListener("click", () => busy($("pickSketches"), async 
   await refreshPicked();
 }));
 
+// Rebuild and Apply replace what is there. The first press says what will be replaced and turns
+// the button into "Replace?"; a second press within a few seconds does it.
+function sure(btn, fs, word, go) {
+  if (btn.dataset.sure === "1") { btn.dataset.sure = ""; btn.textContent = btn.dataset.label; go(); return; }
+  if (!fs.length) return;
+  const pl = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`, n = fs.reduce((a, f) => a + f.members, 0), holes = fs.reduce((a, f) => a + (f.holes || 0), 0), ends = fs.reduce((a, f) => a + (f.onEnds || 0), 0);
+  const more = [holes ? "its holes are drilled again" : "", ends ? `the ${pl(ends, "plate, castor or foot").replace("foots", "feet")} on its ends ${ends === 1 ? "is" : "are"} taken off and put back on` : ""].filter(Boolean);
+  status(`${word} takes out ${fs.length === 1 ? `the ${pl(n, "member")} of ${fs[0].name}` : `the ${pl(n, "member")} of ${fs.length} weldments`} and builds ${n === 1 ? "it" : "them"} again${more.length ? `; ${more.join(", and ")}` : ""}. Anything done to the members by hand is lost. Other things in the component stay. One Undo takes it all back.\nPress again to go on.`);
+  btn.dataset.label = btn.textContent; btn.dataset.sure = "1"; btn.textContent = "Replace?";
+  setTimeout(() => { if (btn.dataset.sure === "1") { btn.dataset.sure = ""; btn.textContent = btn.dataset.label; } }, 8000);
+}
 // The weldments already built: rebuild (after the sketch changed), rebuild with the settings above, delete.
 async function refreshFrames() {
   try { frames = (await run("frames")).frames || []; } catch (e) { frames = []; }
@@ -368,13 +379,13 @@ async function refreshFrames() {
     const btns = document.createElement("div"); btns.className = "btns";
     const mk = (text, tip, fn) => { const x = document.createElement("button"); x.textContent = text; x.title = tip; x.addEventListener("click", () => fn(x)); btns.append(x); return x; };
     if (f.canUpdate) {
-      mk("Rebuild", "Build it again from its lines, with the settings it was built with", (x) => busy(x, async () => { const r = await runBuild("update", { id: f.id }); status(r.text, r.bad); await after(); }));
-      mk("Apply", "Build it again with the profile, joints and placement set above", (x) => busy(x, async () => { const a = buildArgs(); delete a.component; const r = await runBuild("update", { id: f.id, ...a }); status(r.text, r.bad); await after(); }));
+      mk("Rebuild", "Build it again from its lines, with the settings it was built with", (x) => sure(x, [f], "Rebuild", () => busy(x, async () => { const r = await runBuild("update", { id: f.id }); status(r.text, r.bad); await after(); })));
+      mk("Apply", "Build it again with the profile, joints and placement set above", (x) => sure(x, [f], "Apply", () => busy(x, async () => { const a = buildArgs(); delete a.component; const r = await runBuild("update", { id: f.id, ...a }); status(r.text, r.bad); await after(); })));
     }
     if (f.canUpdate && f.turned) mk("Reset turns", "Put the members that were turned on their own back the way the others are", (x) => busy(x, async () => { status("Building…"); const r = await run("turn", { reset: true, id: f.id }); status([`${f.name}: turns taken off.`, ...(r.warnings || [])].join("\n")); await after(); }));
     mk("Delete", "Take its members and everything made for them out of the document", (x) => {
       if (x.dataset.sure !== "1") { x.dataset.sure = "1"; x.textContent = "Really delete?"; setTimeout(() => { x.dataset.sure = ""; x.textContent = "Delete"; }, 4000); return; }
-      busy(x, async () => { await run("remove", f.id ? { id: f.id } : { name: f.name }); status(`${f.name} deleted.`); await after(); });
+      busy(x, async () => { const r = await run("remove", f.id ? { id: f.id } : { name: f.name }); status(`${f.name} deleted${r && r.plates ? `, with the ${r.plates} plate${r.plates === 1 ? "" : "s"}, castors or feet on its ends` : ""}.${r && r.componentKept ? " Its component holds other things, so it stays." : ""} One Undo brings it back.`); await after(); await refreshCaps(); });
     });
     row.append(head, btns); box.append(row);
   }
@@ -396,28 +407,24 @@ async function barRun(apply) {
   const out = []; let bad = false;
   for (const f of which) { const r = await runBuild("update", { ...(f.id ? { id: f.id } : { name: f.name }), ...a }); out.push(r.text); bad = bad || r.bad; }
   status(out.join("\n"), bad);
-  await refreshFrames();
+  await refreshFrames(); await refreshCaps();
   try { showTable(await run("cutList", listOpts())); } catch (e) { hideTable(); }
 }
-$("barRebuild").addEventListener("click", () => busy($("barRebuild"), () => barRun(false)));
-$("barApply").addEventListener("click", () => {
-  const x = $("barApply");
-  if ($("barFrame").value === "*" && x.dataset.sure !== "1") { x.dataset.sure = "1"; x.textContent = "Apply to all?"; setTimeout(() => { x.dataset.sure = ""; x.textContent = "Apply"; }, 4000); return; }
-  x.dataset.sure = ""; x.textContent = "Apply";
-  busy(x, () => barRun(true));
-});
+const barFrames = () => { const can = frames.filter((f) => f.canUpdate), v = $("barFrame").value; return v === "*" ? can : can.filter((f) => (f.id || f.name) === v); };
+$("barRebuild").addEventListener("click", () => sure($("barRebuild"), barFrames(), "Rebuild", () => busy($("barRebuild"), () => barRun(false))));
+$("barApply").addEventListener("click", () => sure($("barApply"), barFrames(), "Apply", () => busy($("barApply"), () => barRun(true))));
 $("turn").addEventListener("click", () => busy($("turn"), async () => {
   status("Turning…");
   const r = await run("turn", {});
   status([r.turned ? `${r.turned} member${r.turned === 1 ? "" : "s"} turned 90° (${r.weldments.join(", ")} built again).` : "Nothing turned.", ...(r.warnings || [])].join("\n"));
   await after();
 }));
-$("rebuildAll").addEventListener("click", () => busy($("rebuildAll"), async () => {
+$("rebuildAll").addEventListener("click", () => sure($("rebuildAll"), frames.filter((q) => q.canUpdate), "Rebuild all", () => busy($("rebuildAll"), async () => {
   const out = []; let bad = false;
   for (const f of frames.filter((q) => q.canUpdate)) { const r = await runBuild("update", { id: f.id }); out.push(r.text); bad = bad || r.bad; }
   status(out.join("\n"), bad);
   await after();
-}));
+})));
 
 // ---- end caps
 const capShow = () => {

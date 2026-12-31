@@ -12,6 +12,9 @@
 // The result is plain sketch lines: editable, and what the members are built on.
 // It keeps to itself: its commands are named wire… (wireRaise, wireList, …) and what it stores is
 // kept under lines.… so neither gets in the way of the members part below.
+// A message at the bottom of the window. PhysCAD lets a plugin show five in ten seconds and
+// refuses the sixth with an error: a message that isn't shown must never make a command fail.
+const toast = async (text, kind) => { try { await toast(text, kind); } catch (x) { /* not shown */ } };
 const WIRE = ((HOST) => {
 const wireId = (id) => `wire${id[0].toUpperCase()}${id.slice(1)}`;
 const physcad = HOST ? {
@@ -398,7 +401,7 @@ async function addLines(lines, what, extraSel, recipe, old) {
   if (!old) await physcad.storage.set("count", n);
   let selected = 0;
   try { selected = await selectRecords([rec], extraSel); } catch (x) { /* nothing picked */ }
-  await physcad.ui.toast(`${name}: ${lines.length} line${lines.length === 1 ? "" : "s"} in ${made.length} sketch${made.length === 1 ? "" : "es"}${old ? " (redrawn)" : ""}`, "success");
+  await toast(`${name}: ${lines.length} line${lines.length === 1 ? "" : "s"} in ${made.length} sketch${made.length === 1 ? "" : "es"}${old ? " (redrawn)" : ""}`, "success");
   return { id: rec.id, name, lines: lines.length, sketches: made.map((m) => m.id), planes, selected };
 }
 
@@ -605,7 +608,7 @@ async function remove(p) {
   const d2 = await cmd("document.get"), there = new Map((d2.timeline || []).map((f) => [f.id, f]));
   for (const id of [...w.sketches, ...w.planes].filter((q) => there.has(q) && String(there.get(q).name || "").startsWith(w.name))) { try { await cmd("timeline.delete", { id }); } catch (x) { /* gone with another */ } }
   await physcad.storage.set("wireframes", all.filter((q) => q !== w));
-  await physcad.ui.toast(`${w.name} deleted`, "success");
+  await toast(`${w.name} deleted`, "success");
   return { deleted: w.name };
 }
 
@@ -1556,27 +1559,101 @@ async function copeTool(st, cut) {
   return t;
 }
 
-const framesOf = async () => ((await physcad.storage.get("frames")) || []).filter((f) => f && f.members);
-// Which records are really in the open document. A record is tied to the document by its name
-// (and its file, once saved). Body numbers come back after an undo or a deletion by hand, so a body
-// belongs to the NEWEST record that lists it, and only while it still looks like that part (its
-// name) or the record's own timeline group is still there. Older records then simply fall away.
-const sameDoc = (f, doc) => f.doc === doc.name && (!f.file || !doc.file || f.file === doc.file);
-const groupThere = (f, doc) => !!f.group && (doc.featureGroups || []).some((g) => (g.id || g.group) === f.group && String(g.name || "").startsWith(`${f.name}:`));
+// ---- where the records are kept
+// A weldment (and a set of plates, castors or feet) is one timeline group that belongs to the
+// plugin, with its record as the group's data: it is kept in the file, stays right through undo
+// and redo, and can never be another document's. Records made by earlier versions (in the
+// plugin's own storage, tied to a document by its name) are still read, so those weldments keep
+// working, but nothing is taken out of a document on their word alone.
+const HAS_GROUPS = typeof physcad !== "undefined" && !!(physcad.timeline && physcad.timeline.group && physcad.timeline.groups && physcad.timeline.updateGroup);
+const PANEL = "panel", DATA_MAX = 56000, COMMON = ["lab", "typ", "W", "H", "kgm", "mat"];
+const sameJson = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const docGroups = async () => { if (!HAS_GROUPS) return []; try { return (await physcad.timeline.groups()) || []; } catch (x) { return []; } };
+// (what all members of a weldment share is written once, to keep the record small)
+function packFrame(f) {
+  const d = { kind: "frame", v: 1 };
+  for (const k of ["id", "seq", "name", "label", "opts", "src", "comp", "trims", "turns", "holes"]) if (f[k] !== undefined) d[k] = f[k];
+  const ms = f.members || [], r0 = ms[0];
+  d.mc = {};
+  if (r0) { for (const k of COMMON) d.mc[k] = r0[k]; d.mc.p = r0.s ? r0.s.p : null; }
+  d.members = ms.map((r) => { const o = { ...r }; for (const k of COMMON) if (sameJson(o[k], d.mc[k])) delete o[k]; if (o.s && sameJson(o.s.p, d.mc.p)) o.s = { v: o.s.v, x: o.s.x }; return o; });
+  return d;
+}
+function unpackFrame(d, g, members) {
+  const mc = d.mc || {}, base = {};
+  for (const k of COMMON) if (mc[k] !== undefined) base[k] = mc[k];
+  const f = { ...d, members: (members || d.members || []).map((o) => ({ ...base, ...o, s: o.s ? { p: mc.p, ...o.s } : o.s })), group: g.id, feats: g.features || [], inDoc: true };
+  delete f.mc; delete f.kind; delete f.v;
+  return f;
+}
+// A group's data holds 64 KB. A very big weldment's cut data doesn't fit: then the file keeps what
+// is needed to list it and build it again, and the cut data stays on this computer until then.
+async function frameData(f) {
+  const d = packFrame(f);
+  if (JSON.stringify(d).length <= DATA_MAX) return d;
+  try { await physcad.storage.set(`m.${f.id}`, d.members); } catch (x) { /* the cut data comes back with the next rebuild */ }
+  return { ...d, members: d.members.map((r) => ({ b: r.b })), ext: true };
+}
+const legacyFrames = async () => ((await physcad.storage.get("frames")) || []).filter((f) => f && f.members);
+const legacyCaps = async () => ((await physcad.storage.get("caps")) || []).filter((c) => c && c.bodies);
+async function framesOf() {
+  const mine = [];
+  for (const g of await docGroups()) {
+    const d = g.data;
+    if (!d || d.kind !== "frame" || !d.id) continue;
+    let ms = null;
+    if (d.ext) { try { ms = await physcad.storage.get(`m.${d.id}`); } catch (x) { ms = null; } }
+    mine.push(unpackFrame(d, g, d.ext && Array.isArray(ms) && ms.length === (d.members || []).length ? ms : null));
+  }
+  // (the order they were first built in: a weldment built again keeps its place)
+  const old = (await legacyFrames()).filter((f) => !mine.some((q) => q.id === f.id)).map((f, i) => (f.seq === undefined ? { ...f, seq: i - 100000 } : f));
+  return [...old, ...mine].sort((a, b) => (a.seq || 0) - (b.seq || 0));
+}
+async function capsOf() {
+  const mine = [];
+  for (const g of await docGroups()) { const d = g.data; if (d && d.kind === "caps" && d.id && d.bodies) { const c = { ...d, group: g.id, feats: g.features || [], inDoc: true }; delete c.kind; delete c.v; mine.push(c); } }
+  return [...(await legacyCaps()).filter((c) => !mine.some((q) => q.id === c.id)), ...mine];
+}
+// A changed record back where it came from.
+async function saveFrame(f) {
+  if (f.inDoc) { await physcad.timeline.updateGroup(f.group, { data: await frameData(f) }); return; }
+  const all = await legacyFrames(), at = all.findIndex((q) => q.id && q.id === f.id), rec = { ...f };
+  if (rec.seq < 0) delete rec.seq;
+  if (at >= 0) all[at] = rec; else all.push(rec);
+  await physcad.storage.set("frames", all);
+}
+const dropLegacy = async (key, id) => { try { const all = (await physcad.storage.get(key)) || [], left = all.filter((q) => q && q.id !== id); if (left.length !== all.length) await physcad.storage.set(key, left); } catch (x) { /* stays, unused */ } };
+// Which records are really in the open document. A record in the document's own group is: its
+// bodies are the ones its group's steps made. An earlier version's record is tied to the document
+// by name only, and body numbers come back after an undo or a deletion by hand, so there a body
+// counts only while it still is what the record says: there, not taken by a newer record, in the
+// record's group (while that group still has its name) or still carrying the name it was given,
+// and still in the weldment's component.
+const sameDoc = (f, doc) => !!f.inDoc || (f.doc === doc.name && (!f.file || !doc.file || f.file === doc.file));
+const groupFeats = (f, doc) => { const g = f.group && (doc.featureGroups || []).find((q) => (q.id || q.group) === f.group && String(q.name || "").startsWith(`${f.name}:`)); return g ? new Set(g.features || g.items || []) : null; };
 async function liveFrames(doc, all) {
-  const names = new Map((doc.bodies || []).map((b) => [b.id, String(b.name || "")])), taken = new Set(), out = [];
+  const bodies = new Map((doc.bodies || []).map((b) => [b.id, b])), taken = new Set(), out = [];
   for (const f of (all || (await framesOf())).filter((q) => sameDoc(q, doc)).reverse()) {
-    const g = groupThere(f, doc);
-    const live = f.members.filter((r) => r.b && names.has(r.b) && !taken.has(r.b) && !/^(Plate|Gusset|Castor|Foot|Bracket) /.test(names.get(r.b)) && (g || names.get(r.b).startsWith(r.lab)));
+    const own = f.inDoc ? new Set(f.feats) : groupFeats(f, doc);
+    const live = f.members.filter((r) => {
+      const b = r.b && bodies.get(r.b);
+      if (!b || taken.has(r.b)) return false;
+      if (f.inDoc) return own.has(r.b);
+      const nm = String(b.name || "");
+      if (/^(Plate|Gusset|Castor|Foot|Bracket) /.test(nm)) return false;
+      if (f.comp && b.component && b.component !== f.comp) return false;
+      return own ? own.has(r.b) : nm.startsWith(r.lab);
+    });
     for (const r of live) taken.add(r.b);
     if (live.length) out.unshift({ ...f, members: live });
   }
   return out;
 }
 async function liveCaps(doc, all) {
-  const names = new Map((doc.bodies || []).map((b) => [b.id, String(b.name || "")])), taken = new Set(), out = [];
+  const bodies = new Map((doc.bodies || []).map((b) => [b.id, b])), taken = new Set(), out = [];
   for (const c of (all || (await capsOf())).filter((q) => sameDoc(q, doc)).reverse()) {
-    const g = groupThere(c, doc), keep = c.bodies.map((b) => names.has(b) && !taken.has(b) && (g || names.get(b).startsWith(String(c.label || "Plate").split(" ")[0])));
+    const own = c.inDoc ? new Set(c.feats) : groupFeats(c, doc), first = String(c.label || "Plate").split(" ")[0];
+    const keep = c.bodies.map((b) => bodies.has(b) && !taken.has(b) && (c.inDoc ? own.has(b) : own ? own.has(b) : String(bodies.get(b).name || "").startsWith(first)));
     c.bodies.forEach((b, i) => { if (keep[i]) taken.add(b); });
     if (keep.some(Boolean)) out.unshift({ ...c, bodies: c.bodies.filter((b, i) => keep[i]), at: (c.at || []).filter((w, i) => keep[i]) });
   }
@@ -1584,21 +1661,29 @@ async function liveCaps(doc, all) {
 }
 const OPT_KEYS = ["type", "w", "h", "d", "t", "f", "radii", "joint", "priority", "maxMitre", "gap", "fit", "joinLines", "footCut", "rotation", "alignX", "alignY", "material", "component"];
 
-// Take a weldment's features, bodies and component out of the document.
-async function removeGeometry(f) {
-  if (f.group) { try { await cmd("timeline.delete", { id: f.group }); } catch (x) { /* ungrouped since: one by one below */ } }
+// Takes what the plugin made for a weldment (or a set of plates) out of the document, and nothing
+// else. Its own group goes as a whole: exactly the steps that group made. A record from an earlier
+// version has no group of its own: its old group goes while it still carries the weldment's name,
+// otherwise only the bodies that could still be told to be its work (live: checked by the caller)
+// are removed, with a Remove step. No step or body is deleted on a stored number alone.
+// The weldment's component is taken away only when nothing is left in it: what the person put
+// there stays, and so does the component.
+async function removeGeometry(f, live) {
   let doc = await cmd("document.get");
-  const there = new Set((doc.timeline || []).map((t) => t.id));
-  for (const id of (f.feats || []).slice().reverse()) if (there.has(id)) { try { await cmd("timeline.delete", { id }); } catch (x) { /* gone with another */ } }
+  if (f.inDoc) await cmd("timeline.delete", { id: f.group });
+  else if (groupFeats(f, doc)) { try { await cmd("timeline.delete", { id: f.group }); } catch (x) { /* its bodies go below */ } }
   doc = await cmd("document.get");
-  const alive = new Set((doc.bodies || []).map((b) => b.id));
-  const left = f.members.map((r) => r.b).filter((b) => b && alive.has(b));
-  if (left.length) {
-    try { await cmd("model.purge", { bodies: left, confirm: false }); }
-    catch (x) { try { await cmd("model.remove", { bodies: left }); } catch (y) { /* stays */ } }
+  const alive = new Set((doc.bodies || []).map((b) => b.id)), left = (live || []).filter((b) => alive.has(b));
+  if (left.length) { try { await cmd("model.remove", { bodies: left }); } catch (x) { /* they stay */ } doc = await cmd("document.get"); }
+  let kept = false;
+  if (f.comp && (doc.components || []).some((c) => c.id === f.comp)) {
+    const empty = !(doc.bodies || []).some((b) => b.component === f.comp) && !(doc.timeline || []).some((t) => t.component === f.comp && t.created !== f.comp) && !(doc.components || []).some((c) => c.parent === f.comp);
+    if (empty) { try { await cmd("component.delete", { id: f.comp, contents: "keep" }); } catch (x) { kept = true; } } else kept = true;
   }
-  if (f.comp && (doc.components || []).some((c) => c.id === f.comp)) { try { await cmd("component.delete", { id: f.comp, contents: "delete" }); } catch (x) { /* stays, empty */ } }
+  return { kept };
 }
+// The next free number for a name ("Weldment 3", "End caps 2") in this document.
+const nextNumber = (names) => Math.max(0, ...names.map((n) => Number((/(\d+)\s*$/.exec(String(n || "")) || [])[1]) || 0)) + 1;
 
 async function build(p) {
   if (!p.resume || !job) {
@@ -1607,7 +1692,8 @@ async function build(p) {
     if (!lines.length) throw new Error(p.src ? "The lines this weldment was built on are gone" : "Pick sketch lines, a sketch or straight body edges first");
     const opts = { joint: p.joint === "butt" ? "butt" : "mitre", priority: ["frame", "legs", "equal"].includes(p.priority) ? p.priority : "frame", joinLines: p.joinLines !== false, footCut: p.footCut, rotation: p.rotation, alignX: p.alignX, alignY: p.alignY, gap: p.gap, maxMitre: p.maxMitre, fit: !!p.fit };
     let doc = await cmd("document.get");
-    const old = p.replace ? (await framesOf()).find((f) => f.id === p.replace) : null;
+    const everyFrame = (await framesOf()).filter((f) => sameDoc(f, doc));
+    const old = p.replace ? everyFrame.find((f) => f.id === p.replace) : null;
     opts.existing = await existingMembers(doc, old && old.id);
     opts.trims = (old && old.trims) || {};
     opts.turns = (old && old.turns) || {};
@@ -1618,12 +1704,21 @@ async function build(p) {
     if (!todo.length) throw new Error(plan.warnings[0] || "Nothing to build");
     if (p.dryRun) return { members: plan.members.map((m) => memberRecord(prof, "", null, m, null)), warnings: plan.warnings };
     const mat = MATERIALS[p.material] || ((CATALOG.find((c) => c.type === p.type) || {}).material ? MATERIALS.aluminium : MATERIALS.steel);
-    if (old) { await removeGeometry(old); doc = await cmd("document.get"); }
+    // (which plates, castors and feet sit on the old members is looked at while they are still there)
+    const seats = old ? await capsToReseat(old, doc) : [];
+    let keptComp = null;
+    if (old) {
+      const was = (await liveFrames(doc, [old]))[0];
+      const gone = await removeGeometry(old, was ? was.members.map((r) => r.b) : []);
+      doc = await cmd("document.get");
+      if (gone.kept && (doc.components || []).some((c) => c.id === old.comp)) keptComp = old.comp; // it holds more than the members: they go back into it
+    }
     const saved = {}; for (const k of OPT_KEYS) if (p[k] !== undefined) saved[k] = p[k];
-    job = { trims: opts.trims, turns: opts.turns, replaced: !!old, holes: (old && old.holes) || [], prof, plan, todo, next: 0, feats: [], hide: [], moves: [], moveNext: 0, sides: new Map(), copes: [], copeNext: 0, tools: [], toolSketches: new Map(), toolsMade: false, bodies: [], mat, materialId: mat.id, doc: doc.name, file: doc.file || null, prevComponent: null, name: "", failed: [], src, saved, id: old ? old.id : uid() };
+    job = { trims: opts.trims, turns: opts.turns, replaced: !!old, holes: (old && old.holes) || [], prof, plan, todo, next: 0, feats: [], hide: [], moves: [], moveNext: 0, sides: new Map(), copes: [], copeNext: 0, tools: [], toolSketches: new Map(), toolsMade: false, bodies: [], mat, materialId: mat.id, doc: doc.name, file: doc.file || null, prevComponent: null, name: "", failed: [], src, saved, id: old ? old.id : uid(), seats, seq: old ? old.seq : Math.max(0, ...everyFrame.map((f) => Number(f.seq) || 0)) + 1 };
     if (old) job.name = old.name;
-    else { const n = ((await physcad.storage.get("count")) || 0) + 1; await physcad.storage.set("count", n); job.name = `Weldment ${n}`; }
-    if (p.component !== false) {
+    else job.name = `Weldment ${nextNumber([...everyFrame.map((f) => f.name), ...[...(doc.components || []), ...(doc.featureGroups || [])].map((q) => (/^(Weldment \d+)\b/.exec(String(q.name || "")) || [])[1])])}`; // (a number no weldment in this document has, also one whose record is on another computer)
+    if (keptComp) { job.prevComponent = doc.activeComponent || null; job.comp = keptComp; try { await cmd("component.activate", { id: keptComp }); } catch (x) { job.prevComponent = null; } }
+    else if (p.component !== false) {
       job.prevComponent = doc.activeComponent || null;
       try {
         const c = await cmd("component.create", { name: `${job.name} (${prof.label})`, activate: true }); job.comp = c && c.id;
@@ -1634,8 +1729,11 @@ async function build(p) {
       } catch (x) { job.prevComponent = null; }
     }
   }
-  const st = job, deadline = Date.now() + 30000;
+  // (one run, so one Undo step, where PhysCAD lets a command take its time; in several runs on older versions)
+  const st = job, deadline = HAS_GROUPS ? Infinity : Date.now() + 30000;
+  const say = async (done) => { try { if (physcad.ui.progress) await physcad.ui.progress(done / Math.max(1, st.todo.length), `${st.name}: member ${Math.min(done + 1, st.todo.length)} of ${st.todo.length}`); } catch (x) { /* no progress shown */ } };
   while (st.next < st.todo.length && Date.now() < deadline) {
+    await say(st.next);
     const m = st.todo[st.next++];
     try { st.bodies.push({ m, body: await buildMember(st, m) }); }
     catch (x) { st.failed.push(m.no); st.plan.warnings.push(`Member ${m.no}: ${x && x.message ? x.message : x}`); }
@@ -1665,23 +1763,29 @@ async function build(p) {
   if (st.tools.length) { try { const rm = await cmd("model.remove", { bodies: st.tools.map((t) => t.body) }); if (rm && rm.id) st.feats.push(rm.id); } catch (x) { st.plan.warnings.push("The notching bars couldn't be removed: delete the solid round bars by hand"); } }
   job = null;
   if (st.hide.length) { try { await cmd("edit.applyOps", { ops: st.hide.map((id) => ({ op: "setBodyProps", body: id, props: { visible: false } })) }); } catch (x) { /* they stay shown */ } }
-  let group = null;
-  try { if (st.feats.length > 1) { const g = await cmd("timeline.group", { ids: st.feats, name: `${st.name}: ${st.prof.label}` }); group = g && (g.group || g.id) || null; } } catch (x) { /* only a label */ }
   if (st.prevComponent) { try { await cmd("component.activate", { id: st.prevComponent }); } catch (x) { /* stays in the new one */ } }
   const recs = st.bodies.map(({ m, body }) => memberRecord(st.prof, st.mat.name, st.mat.density, m, body));
-  const frames = await framesOf();
+  // (its holes are drilled before its steps are grouped: they are steps of the weldment too)
   if (st.holes.length) { try { await drill(recs, st.holes, st.feats, st.plan.warnings); } catch (x) { st.plan.warnings.push(`Holes: ${x && x.message ? x.message : x}`); } }
-  const rec = { trims: st.trims, turns: st.turns, holes: st.holes, id: st.id, doc: st.doc, file: st.file, name: st.name, label: st.prof.label, opts: st.saved, src: st.src, group, comp: st.comp || null, feats: st.feats, members: recs };
-  const at = frames.findIndex((f) => f.id === st.id);
-  if (at >= 0) frames[at] = rec; else frames.push(rec);
-  // records of weldments that are no longer in this document (undone, deleted by hand) are dropped
-  try { const dn = await cmd("document.get"), liveIds = new Set((await liveFrames(dn, frames)).map((f) => f.id)); for (let i = frames.length - 1; i >= 0; i--) if (sameDoc(frames[i], dn) && !liveIds.has(frames[i].id)) frames.splice(i, 1); } catch (x) { /* kept */ }
-  while (frames.length > 1 && JSON.stringify(frames).length > 180000) frames.shift();
-  await physcad.storage.set("frames", frames);
+  const rec = { trims: st.trims, turns: st.turns, holes: st.holes, id: st.id, seq: st.seq, name: st.name, label: st.prof.label, opts: st.saved, src: st.src, comp: st.comp || null, members: recs };
+  let group = null;
+  if (HAS_GROUPS && st.feats.length) { try { group = (await physcad.timeline.group(st.feats, { name: `${st.name}: ${st.prof.label}`, panel: PANEL, data: await frameData(rec) })) || null; } catch (x) { group = null; } }
+  if (group) await dropLegacy("frames", st.id); // (an earlier version's record of it is done with)
+  else { // an older PhysCAD (or steps that couldn't be grouped): the record is kept the old way, by the document's name
+    try { if (st.feats.length > 1) { const g = await cmd("timeline.group", { ids: st.feats, name: `${st.name}: ${st.prof.label}` }); group = (g && (g.group || g.id)) || null; } } catch (x) { /* only a label */ }
+    const frames = await legacyFrames(), full = { ...rec, doc: st.doc, file: st.file, group, feats: st.feats };
+    if (full.seq < 0) delete full.seq;
+    const at = frames.findIndex((f) => f.id === st.id);
+    if (at >= 0) frames[at] = full; else frames.push(full);
+    // records of weldments that are no longer in this document (undone, deleted by hand) are dropped
+    try { const dn = await cmd("document.get"), liveIds = new Set((await liveFrames(dn, frames)).map((f) => f.id)); for (let k = frames.length - 1; k >= 0; k--) if (sameDoc(frames[k], dn) && !liveIds.has(frames[k].id)) frames.splice(k, 1); } catch (x) { /* kept */ }
+    while (frames.length > 1 && JSON.stringify(frames).length > 180000) frames.shift();
+    await physcad.storage.set("frames", frames);
+  }
   // what sits on its members' ends (caps, castors, feet) is put back on the new members
-  if (st.replaced) { try { st.plan.warnings.push(...(await reseat(st.id))); } catch (x) { st.plan.warnings.push(`End caps and castors: ${x && x.message ? x.message : x}`); } }
+  if (st.replaced) { try { st.plan.warnings.push(...(await reseat(st.seats || []))); } catch (x) { st.plan.warnings.push(`End caps and castors: ${x && x.message ? x.message : x}`); } }
   const out = { id: st.id, name: st.name, built: recs.length, failed: st.failed, total: st.todo.length, bodies: recs.map((r) => r.b), warnings: st.plan.warnings, cutList: rowsOf(recs).rows };
-  await physcad.ui.toast(`${st.name}: ${recs.length} member${recs.length === 1 ? "" : "s"} of ${st.prof.label}${st.failed.length ? `, ${st.failed.length} failed` : ""}`, st.failed.length ? "error" : "success");
+  await toast(`${st.name}: ${recs.length} member${recs.length === 1 ? "" : "s"} of ${st.prof.label}${st.failed.length ? `, ${st.failed.length} failed` : ""}`, st.failed.length ? "error" : "success");
   return out;
 }
 
@@ -1689,9 +1793,9 @@ async function build(p) {
 async function listFrames() {
   const doc = await cmd("document.get");
   const alive = new Set((doc.bodies || []).map((b) => b.id));
-  const frames = await liveFrames(doc);
+  const frames = await liveFrames(doc), caps = await liveCaps(doc);
   void alive;
-  return { doc: doc.name, frames: frames.map((f) => ({ id: f.id || null, name: f.name, label: f.label || (f.members[0] && f.members[0].lab) || "", members: f.members.length, canUpdate: !!(f.id && f.src && f.opts), turned: Object.keys(f.turns || {}).length, opts: f.opts || null })) };
+  return { doc: doc.name, frames: frames.map((f) => ({ id: f.id || null, name: f.name, label: f.label || (f.members[0] && f.members[0].lab) || "", members: f.members.length, canUpdate: !!(f.id && f.src && f.opts), turned: Object.keys(f.turns || {}).length, opts: f.opts || null, holes: (f.holes || []).length, onEnds: caps.filter((c) => c.cmd && capOn(c, f)).reduce((a, c) => a + c.bodies.length, 0) })) };
 }
 const frameBy = async (p) => {
   const doc = await cmd("document.get"), frames = await framesOf();
@@ -1699,12 +1803,24 @@ const frameBy = async (p) => {
   if (!f) throw new Error("That weldment isn't in this document");
   return { f, frames };
 };
+// (does a set of plates, castors or feet sit on this weldment's members: on any of them; only: on no other's)
+const frameKeys = (f) => new Set(f.members.filter((r) => r.s).map((r) => lineKey(r.s.v[0], r.s.v[1])));
+const capOn = (c, f, only) => { const ws = (c.at || []).filter((w) => w.f); if (ws.length) return only ? ws.length === (c.at || []).length && ws.every((w) => w.f === f.id) : ws.some((w) => w.f === f.id); const ks = frameKeys(f), mk = c.mk || []; return mk.length > 0 && (only ? mk.every((k) => ks.has(k)) : mk.some((k) => ks.has(k))); };
+async function dropCaps(c, live) {
+  const out = await removeGeometry({ ...c, comp: null }, live ? live.bodies : []);
+  if (!c.inDoc) await dropLegacy("caps", c.id);
+  return out;
+}
 async function removeFrame(p) {
-  const { f, frames } = await frameBy(p);
-  await removeGeometry(f);
-  await physcad.storage.set("frames", frames.filter((q) => q !== f));
-  await physcad.ui.toast(`${f.name} deleted`, "success");
-  return { deleted: f.name };
+  const { f } = await frameBy(p);
+  const doc = await cmd("document.get"), was = (await liveFrames(doc, [f]))[0], caps = await liveCaps(doc);
+  // the plates, castors and feet that sit on its members only go with it
+  let plates = 0;
+  for (const c of caps) if (c.cmd && capOn(c, f, true)) { try { await dropCaps(c, c); plates += c.bodies.length; } catch (x) { /* they stay */ } }
+  const gone = await removeGeometry(f, was ? was.members.map((r) => r.b) : []);
+  if (!f.inDoc) await dropLegacy("frames", f.id);
+  await toast(`${f.name} deleted`, "success");
+  return { deleted: f.name, plates, componentKept: gone.kept };
 }
 // Build a weldment again from the lines it was built on (after the sketch changed), with its own
 // settings or new ones.
@@ -1748,7 +1864,6 @@ function memberRecord(prof, matName, density, m, body) {
 // ---------------------------------------------------------------- end caps
 // A plate on the end of a member: flush with the section or bigger (a foot or castor plate), with
 // a centre hole and / or four holes. Each set of equal plates keeps what it is, for the DXF.
-const capsOf = async () => ((await physcad.storage.get("caps")) || []).filter((c) => c && c.bodies);
 
 function capSpec(prof, p) {
   const t = Number(p.thickness) || 5, ext = p.mode === "extended";
@@ -1845,7 +1960,7 @@ async function turnMembers(p) {
     }
   }
   if (!touched.length) return { turned: 0, warnings: [] };
-  await physcad.storage.set("frames", frames);
+  for (const f of touched) await saveFrame(f);
   const warnings = [];
   for (const f of touched) { const r = await rebuildNow(f); warnings.push(...((r && r.warnings) || [])); }
   return { turned: p.reset ? 0 : ms.length, reset: !!p.reset, weldments: touched.map((f) => f.name), warnings };
@@ -1868,25 +1983,45 @@ async function trimEnds(ends, by) {
     if (!touched.includes(raw)) touched.push(raw);
   }
   if (!touched.length) return;
-  await physcad.storage.set("frames", frames);
+  for (const raw of touched) await saveFrame(raw);
   for (const raw of touched) await rebuildNow(raw);
 }
-async function reseat(frameId) {
-  const doc = await cmd("document.get"), f = (await liveFrames(doc)).find((q) => q.id === frameId);
-  if (!f) return [];
-  const keys = new Set(f.members.filter((r) => r.s).map((r) => lineKey(r.s.v[0], r.s.v[1])));
-  const mine = (await capsOf()).filter((c) => sameDoc(c, doc) && c.cmd && (c.mk || []).some((k) => keys.has(k)));
-  if (!mine.length) return [];
-  for (const c of mine) { try { await removeGeometry({ group: c.group, feats: c.feats, members: c.bodies.map((b) => ({ b })), comp: null }); } catch (x) { /* gone with the old members */ } }
-  await physcad.storage.set("caps", (await capsOf()).filter((q) => !mine.some((c) => c.id === q.id)));
+// The sets of plates, castors and feet that sit on a weldment's members and were made by a
+// command (so they can be made again), with the members each is to go back on after a rebuild.
+// A plate the person took away by hand stays away: only members whose plate is still there get
+// it back. Looked at before the old members go.
+async function capsToReseat(f, doc) {
+  const live = await liveCaps(doc), out = [];
+  for (const c of (await capsOf()).filter((q) => sameDoc(q, doc) && q.cmd && capOn(q, f))) {
+    const lv = live.find((q) => q.id === c.id), each = (c.at || []).length === c.bodies.length && (c.at || []).every((w) => w.k);
+    const mk = !lv ? [] : each ? [...new Set(c.at.filter((w, i) => lv.bodies.includes(c.bodies[i])).map((w) => w.k))] : c.mk || [];
+    out.push({ c, lv: lv || null, mk });
+  }
+  return out;
+}
+async function reseat(seats) {
   const warnings = [];
-  for (const c of mine) { // oldest first: a cap before the castor under it
-    const ms = (await membersByKeys(c.mk)).members;
+  for (const q of seats) { try { await dropCaps(q.c, q.lv); } catch (x) { /* gone with the old members */ } }
+  for (const q of seats) { // oldest first: a cap before the castor under it
+    if (!q.mk.length) continue;
+    const ms = (await membersByKeys(q.mk)).members;
     if (!ms.length) continue;
-    try { await (c.cmd.name === "feet" ? addFeet : addCaps)({ ...c.cmd.p, bodies: ms.map((m) => m.r.b), _noTrim: true }); }
-    catch (x) { warnings.push(`${c.label} couldn't be put back: ${x && x.message ? x.message : x}`); }
+    try { await (q.c.cmd.name === "feet" ? addFeet : addCaps)({ ...q.c.cmd.p, bodies: ms.map((m) => m.r.b), _noTrim: true }); }
+    catch (x) { warnings.push(`${q.c.label} couldn't be put back: ${x && x.message ? x.message : x}`); }
   }
   return warnings;
+}
+// A set of plates, castors or feet becomes a group of the plugin's own, with its record in it.
+async function keepCaps(rec, feats, title, doc) {
+  let group = null;
+  if (HAS_GROUPS && feats.length) { try { group = (await physcad.timeline.group(feats, { name: title, panel: PANEL, data: { kind: "caps", v: 1, ...rec } })) || null; } catch (x) { group = null; } }
+  if (group) return { ...rec, group, feats, inDoc: true };
+  try { if (feats.length > 1) { const g = await cmd("timeline.group", { ids: feats, name: title }); group = (g && (g.group || g.id)) || null; } } catch (x) { /* only a label */ }
+  const full = { ...rec, doc: doc.name, file: doc.file || null, feats, group }, all = await legacyCaps();
+  all.push(full);
+  while (all.length > 1 && JSON.stringify(all).length > 60000) all.shift();
+  await physcad.storage.set("caps", all);
+  return full;
 }
 
 // A member's end as a face to put something on: its middle, the way out of the member (o), two
@@ -1945,7 +2080,7 @@ async function addCaps(p) {
     const sp = capSpec(e.fc.prof, p), key = JSON.stringify([sp.W, sp.H, sp.t, sp.cr, sp.round, sp.holes, e.r.mat]);
     if (!jobs.has(key)) jobs.set(key, { sp, mat: e.r.mat, comp: e.f.comp, at: [], mk: [], trim: { mm: keep ? t : 0, ends: [] } });
     const job = jobs.get(key);
-    job.at.push({ x: e.fc.px, y: e.fc.py, a: e.fc.o, T: e.fc.face, c: add(e.fc.face, mul(e.fc.o, sp.t / 2)) });
+    job.at.push({ x: e.fc.px, y: e.fc.py, a: e.fc.o, T: e.fc.face, c: add(e.fc.face, mul(e.fc.o, sp.t / 2)), k: e.key, f: e.f.id });
     if (!job.mk.includes(e.key)) job.mk.push(e.key);
     if (keep && e.free) job.trim.ends.push({ f: e.f.id, ek: e.ek });
   }
@@ -1954,8 +2089,8 @@ async function addCaps(p) {
 }
 // Make sets of equal flat plates: each from one sketch, extruded once per plate, then moved into place.
 async function buildPlates(doc, jobs, warnings, title, word, how) {
-  const all = await capsOf(), made = [];
-  let n = (await physcad.storage.get("capCount")) || 0;
+  const made = [];
+  let n = nextNumber((await capsOf()).filter((c) => sameDoc(c, doc)).map((c) => c.name)) - 1;
   const prevComp = doc.activeComponent || null;
   for (const job of jobs) {
     const sp = job.sp, name = `${title} ${++n}`, st = { feats: [], hide: [], name };
@@ -1983,19 +2118,14 @@ async function buildPlates(doc, jobs, warnings, title, word, how) {
       }
     } catch (x) { warnings.push(`${sp.label}: ${x && x.message ? x.message : x}`); }
     if (st.hide.length) { try { await cmd("edit.applyOps", { ops: st.hide.map((id) => ({ op: "setBodyProps", body: id, props: { visible: false } })) }); } catch (x) { /* stays shown */ } }
-    let group = null;
-    try { if (st.feats.length > 1) { const g = await cmd("timeline.group", { ids: st.feats, name: `${name}: ${sp.label}` }); group = (g && (g.group || g.id)) || null; } } catch (x) { /* only a label */ }
     if (!bodies.length) continue;
     const dens = (Object.values(MATERIALS).find((q) => q.name === job.mat) || MATERIALS.steel).density;
-    const rec = { id: uid(), doc: doc.name, file: doc.file || null, name, label: sp.label, spec: { W: sp.W, H: sp.H, t: sp.t, cr: sp.cr, round: sp.round, holes: sp.holes, holesText: sp.holesText, poly: sp.poly || null, part: !!sp.part }, mat: job.mat, kg: rnd((sp.area * sp.t * dens) / 1e6, 2), bodies, at: job.at.slice(0, bodies.length).map((w) => ({ c: w.c.map((v) => rnd(v, 2)), x: w.x, y: w.y })), feats: st.feats, group, cmd: how || null, mk: job.mk || null, trim: job.trim || null };
-    all.push(rec); made.push(rec);
+    const rec = { id: uid(), name, label: sp.label, spec: { W: sp.W, H: sp.H, t: sp.t, cr: sp.cr, round: sp.round, holes: sp.holes, holesText: sp.holesText, poly: sp.poly || null, part: !!sp.part }, mat: job.mat, kg: rnd((sp.area * sp.t * dens) / 1e6, 2), bodies, at: job.at.slice(0, bodies.length).map((w) => ({ c: w.c.map((v) => rnd(v, 2)), x: w.x, y: w.y, ...(w.k ? { k: w.k, f: w.f } : {}) })), cmd: how || null, mk: job.mk || null, trim: job.trim || null };
+    made.push(await keepCaps(rec, st.feats, `${name}: ${sp.label}`, doc));
   }
   if (prevComp) { try { await cmd("component.activate", { id: prevComp }); } catch (x) { /* stays */ } }
-  await physcad.storage.set("capCount", n);
-  while (all.length > 1 && JSON.stringify(all).length > 60000) all.shift();
-  await physcad.storage.set("caps", all);
   const count = made.reduce((a, c) => a + c.bodies.length, 0);
-  await physcad.ui.toast(`${count} ${word}${count === 1 ? "" : "s"} made`, count ? "success" : "error");
+  await toast(`${count} ${word}${count === 1 ? "" : "s"} made`, count ? "success" : "error");
   return { made: made.map((c) => ({ id: c.id, name: c.name, label: c.label, count: c.bodies.length, holes: c.spec.holesText })), caps: count, warnings };
 }
 
@@ -2009,17 +2139,16 @@ async function capBy(p) {
   const doc = await cmd("document.get"), all = await capsOf();
   const c = all.find((q) => sameDoc(q, doc) && ((p.id && q.id === p.id) || (!p.id && p.name && q.name === p.name)));
   if (!c) throw new Error("Those end caps aren't in this document");
-  return { c, all };
+  return { c, doc };
 }
 async function removeCaps(p) {
-  const { c, all } = await capBy(p);
-  await removeGeometry({ group: c.group, feats: c.feats, members: c.bodies.map((b) => ({ b })), comp: null });
-  await physcad.storage.set("caps", all.filter((q) => q !== c));
+  const { c, doc } = await capBy(p);
+  await dropCaps(c, (await liveCaps(doc, [c]))[0] || null);
   let note;
   if (c.trim && c.trim.mm > 0 && (c.trim.ends || []).length) { // the members get back the length they gave up for it
     try { await trimEnds(c.trim.ends, -c.trim.mm); note = "The members are their full length again"; } catch (x) { note = `The members stay shortened: ${x && x.message ? x.message : x}`; }
   }
-  await physcad.ui.toast(`${c.name} deleted`, "success");
+  await toast(`${c.name} deleted`, "success");
   return { deleted: c.name, note };
 }
 
@@ -2183,18 +2312,21 @@ async function addHoles(p) {
     const raw = frames.find((q) => q.id === f); if (!raw) continue;
     const mine = hs.filter((h) => (h.cross ? h.cross : [h.key]).some((k) => raw.members.some((r) => r.s && lineKey(r.s.v[0], r.s.v[1]) === k)));
     // a hole where two members cross drills members of other weldments too: every picked member is looked at
-    made += await drill(members.map((m) => m.r), mine, (raw.feats = raw.feats || []), warnings);
+    const n0 = (raw.feats = raw.feats || []).length;
+    made += await drill(members.map((m) => m.r), mine, raw.feats, warnings);
     raw.holes = [...(raw.holes || []), ...mine];
     for (const h of mine) hs.splice(hs.indexOf(h), 1);
+    // (the new holes join the weldment's own steps, so they go with it when it is deleted or built again)
+    if (raw.inDoc && raw.feats.length > n0) { try { await cmd("timeline.moveToGroup", { ids: raw.feats.slice(n0), group: raw.group }); } catch (x) { /* they stay beside it */ } }
+    await saveFrame(raw);
   }
-  await physcad.storage.set("frames", frames);
-  await physcad.ui.toast(`${made} hole${made === 1 ? "" : "s"} drilled`, made ? "success" : "error");
+  await toast(`${made} hole${made === 1 ? "" : "s"} drilled`, made ? "success" : "error");
   return { holes: made, warnings };
 }
 async function clearHoles(p) {
-  const { f, frames } = await frameBy(p);
+  const { f } = await frameBy(p);
   const n = (f.holes || []).length; f.holes = [];
-  await physcad.storage.set("frames", frames);
+  await saveFrame(f);
   return { cleared: n, note: "The holes come off when the weldment is rebuilt" };
 }
 
@@ -2245,7 +2377,7 @@ async function addFeet(p) {
       if (keep) trimmed.push({ f: f.id, ek: endKey(A, B, k === 0 ? A : B) });
       // on a plate that is already on this end: under the plate
       for (const c of caps) if (!c.spec.part && !c.spec.poly) for (const w of c.at || []) if (len(sub(w.c, add(face, mul(o, c.spec.t / 2)))) < 1) face = add(face, mul(o, c.spec.t));
-      spots.push({ face, o, x, y, px: fc.px, comp: f.comp });
+      spots.push({ face, o, x, y, px: fc.px, comp: f.comp, k: lineKey(A, B), f: f.id });
     }
   }
   if (!spots.length) throw new Error(warnings[0] || "No free end to put one under");
@@ -2280,14 +2412,9 @@ async function addFeet(p) {
   }
   if (prevComp) { try { await cmd("component.activate", { id: prevComp }); } catch (e) { /* stays */ } }
   if (!bodies.length) throw new Error(warnings[0] || "Nothing was made");
-  let n = ((await physcad.storage.get("capCount")) || 0) + 1, group = null;
-  const name = `${castor ? "Castors" : "Feet"} ${n}`;
-  try { if (st.feats.length > 1) { const g = await cmd("timeline.group", { ids: st.feats, name: `${name}: ${label}` }); group = (g && (g.group || g.id)) || null; } } catch (e) { /* only a label */ }
-  const all = await capsOf(), total = castor ? spec.h : spec.stud + 10;
-  all.push({ id: uid(), doc: doc.name, file: doc.file || null, name, label, spec: { part: true, W: castor ? spec.plate[0] : spec.base, H: castor ? spec.plate[1] : spec.base, t: total, cr: 0, round: !castor, holes: [], holesText: castor ? `plate ${spec.plate.join(" x ")}, holes ${spec.holes[0]} x ${spec.holes[1]} Ø${spec.holes[2]}, ${spec.h} high` : `M${size} stud, Ø${spec.base} base` }, mat: "bought part", kg: 0, bodies: bodies.map((b) => b.body), at: bodies.map((b) => ({ c: r5(add(b.sp.face, mul(b.sp.o, total / 2))), x: b.sp.x, y: b.sp.y })), feats: st.feats, group, cmd: { name: "feet", p: { kind: castor ? "castor" : "foot", size, height: p.height } }, mk, trim: { mm: keep ? total0 : 0, ends: trimmed } });
-  await physcad.storage.set("capCount", n);
-  await physcad.storage.set("caps", all);
-  await physcad.ui.toast(`${bodies.length} ${castor ? "castor" : "levelling foot"}${bodies.length === 1 ? "" : castor ? "s" : " (feet)"} placed`, "success");
+  const n = nextNumber((await capsOf()).filter((c) => sameDoc(c, doc)).map((c) => c.name)), name = `${castor ? "Castors" : "Feet"} ${n}`, total = castor ? spec.h : spec.stud + 10;
+  await keepCaps({ id: uid(), name, label, spec: { part: true, W: castor ? spec.plate[0] : spec.base, H: castor ? spec.plate[1] : spec.base, t: total, cr: 0, round: !castor, holes: [], holesText: castor ? `plate ${spec.plate.join(" x ")}, holes ${spec.holes[0]} x ${spec.holes[1]} Ø${spec.holes[2]}, ${spec.h} high` : `M${size} stud, Ø${spec.base} base` }, mat: "bought part", kg: 0, bodies: bodies.map((b) => b.body), at: bodies.map((b) => ({ c: r5(add(b.sp.face, mul(b.sp.o, total / 2))), x: b.sp.x, y: b.sp.y, k: b.sp.k, f: b.sp.f })), cmd: { name: "feet", p: { kind: castor ? "castor" : "foot", size, height: p.height } }, mk, trim: { mm: keep ? total0 : 0, ends: trimmed } }, st.feats, `${name}: ${label}`, doc);
+  await toast(`${bodies.length} ${castor ? "castor" : "levelling foot"}${bodies.length === 1 ? "" : castor ? "s" : " (feet)"} placed`, "success");
   return { made: bodies.length, label, warnings };
 }
 
@@ -2390,7 +2517,7 @@ async function currentList(p) {
   const frames = await liveFrames(doc);
   const recs = [];
   const seen = new Set();
-  for (const f of frames.reverse()) for (const r of f.members) if (r.b && alive.has(r.b) && !seen.has(r.b)) { seen.add(r.b); recs.push(r); }
+  for (const f of frames.reverse()) for (const r of f.members) if (r.b && r.key && alive.has(r.b) && !seen.has(r.b)) { seen.add(r.b); recs.push(r); }
   if (!recs.length) throw new Error("No weldment members in this document yet: build a frame first");
   const out = { doc: doc.name, ...rowsOf(recs) };
   // the end caps, and where every part is (for the numbers on the assembly view)
@@ -2755,7 +2882,7 @@ async function makeCutSheets(p) {
     } catch (x) { failed.push(`Plates sheet ${pg + 1}: ${x && x.message ? x.message : x}`); }
   }
   if (made.length && p.open !== false) { try { await cmd("drawing.enter", { id: made[0] }); } catch (x) { /* open it from the drawings list */ } }
-  await physcad.ui.toast(`${made.length} cut sheet${made.length === 1 ? "" : "s"} made${failed.length ? `, ${failed.length} failed` : ""}`, failed.length ? "error" : "success");
+  await toast(`${made.length} cut sheet${made.length === 1 ? "" : "s"} made${failed.length ? `, ${failed.length} failed` : ""}`, failed.length ? "error" : "success");
   return { made, failed, parts: list.rows.length, sheets: pages.length, plates: plates.length };
 }
 
@@ -2818,7 +2945,7 @@ async function makeDrawings(p) {
       made.push(id || r.part);
     } catch (x) { failed.push(`${r.part}: ${x && x.message ? x.message : x}`); }
   }
-  await physcad.ui.toast(`${made.length} drawing${made.length === 1 ? "" : "s"} made${failed.length ? `, ${failed.length} failed` : ""}`, failed.length ? "error" : "success");
+  await toast(`${made.length} drawing${made.length === 1 ? "" : "s"} made${failed.length ? `, ${failed.length} failed` : ""}`, failed.length ? "error" : "success");
   return { made, failed };
 }
 
@@ -3170,7 +3297,7 @@ async function analysisReport(p) {
   await cmd("drawing.addShape", { id, shapes });
   let saved = null;
   if (p.pdf) { try { const e = await cmd("drawing.export", { id, format: "pdf", ...(p.path ? { path: p.path } : {}) }); saved = (e && (e.path || e.saved || (e.files && e.files[0]))) || true; } catch (x) { failed.push(`PDF: ${x && x.message ? x.message : x}`); } }
-  await physcad.ui.toast(`Analysis sheet made${saved ? " and saved as PDF" : ""}`, failed.length ? "error" : "success");
+  await toast(`Analysis sheet made${saved ? " and saved as PDF" : ""}`, failed.length ? "error" : "success");
   return { made: [id], failed, saved, minSafety: a.minSafety, deflection: a.deflection };
 }
 
